@@ -422,16 +422,21 @@ static void whd_thread_func(cy_thread_arg_t thread_input)
             rx_over_bound = 1;
             continue;
         }
-        if (bus_fail > WHD_MAX_BUS_FAIL)
-        {
-            WPRINT_WHD_ERROR( ("%s: Error bus_fail over %d times\n", __FUNCTION__, WHD_MAX_BUS_FAIL) );
+
+        /* Sleep till WLAN do something */
+        while ((status = whd_bus_wait_for_wlan_event(whd_driver, &thread_info->transceive_semaphore)) == WHD_BUS_FAIL && (bus_fail < WHD_MAX_BUS_FAIL)) {
+            bus_fail++;
+            cy_rtos_delay_milliseconds(10);
+        }
+
+        if (bus_fail >= WHD_MAX_BUS_FAIL) {
             error_type = WLC_ERR_BUS;
             whd_set_error_handler_locally(whd_driver, &error_type, NULL, NULL, NULL);
+            WPRINT_WHD_ERROR( ("%s: Error bus_fail over %d times\n", __FUNCTION__, WHD_MAX_BUS_FAIL) );
+            cy_rtos_get_semaphore(&thread_info->transceive_semaphore, CY_RTOS_NEVER_TIMEOUT, WHD_FALSE);
             break;
         }
 
-        /* Sleep till WLAN do something */
-        whd_bus_wait_for_wlan_event(whd_driver, &thread_info->transceive_semaphore);
         WPRINT_WHD_DATA_LOG( ("whd Thread: Woke\n") );
     }
 
