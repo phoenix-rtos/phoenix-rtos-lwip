@@ -30,6 +30,15 @@
 #if (CYBSP_WIFI_INTERFACE_TYPE == CYBSP_USB_INTERFACE)
 #include "whd_bus_usb_protocol.h"
 
+#include "cyabs_rtos.h"
+#include "cyhal_usb.h"
+
+#define CY_USB_VENDOR_ID_CYPRESS 0x04b4
+#define CY_USB_4373_DEVICE_ID    0xbd29 /* CYW4373 device */
+#define BRCM_USB_BCMFW_DEVICE_ID 0x0bdc /* Special entry for device with firmware loaded and running */
+
+#define WHD_USB_RX_QUEUE_SIZE (8)
+
 
 /******************************************************
 *             Structures
@@ -37,7 +46,10 @@
 
 struct whd_bus_priv
 {
-    void* usb_obj;
+    cyhal_usb_t *usb_obj;
+    cy_queue_t queue;
+    cy_semaphore_t device_sem;
+    volatile bool fail;
 };
 
 struct rdl_state_le
@@ -45,6 +57,15 @@ struct rdl_state_le
     uint32_t state;
     uint32_t bytes;
 };
+
+/* Structures for backplane & jtag accesses */
+typedef struct
+{
+    uint32_t        cmd;        /* tag to identify the cmd */
+    uint32_t        addr;       /* backplane address for write */
+    uint32_t        len;        /* length of data: 1, 2, 4 bytes */
+    uint32_t        data;       /* data to write */
+} whd_bus_usb_hwacc_t;
 
 #pragma pack(1)
 
@@ -98,6 +119,11 @@ static whd_result_t whd_bus_usb_sleep(whd_driver_t whd_driver);
 static whd_result_t whd_bus_usb_wait_for_wlan_event(whd_driver_t whd_driver,
                                                     cy_semaphore_t* transceive_semaphore);
 
+static void whd_bus_usb_on_device_ready(cyhal_usb_devinfo_t *info);
+static void whd_bus_usb_on_device_removed(cyhal_usb_devinfo_t *info);
+
+static void whd_bus_usb_on_receive(const void *data, size_t len);
+
 /*****************************************************
  *             Global Function definitions
  ******************************************************/
@@ -105,20 +131,9 @@ static whd_result_t whd_bus_usb_wait_for_wlan_event(whd_driver_t whd_driver,
 whd_driver_t cybsp_get_wifi_driver(void);
 
 
-/* Implement whd_bsp_integration USB bus functions */
-cy_rslt_t _cybsp_wifi_usb_init_bus(void)
-{
-    // TODO: need get USB handle (USBH_HandleTypeDef) by public API (from wifi_bt_if.c).
-    // similar how we have stm32_cypal_wifi_sdio_init() or stm32_cypal_wifi_spi_init()
-
-    return whd_bus_usb_attach(cybsp_get_wifi_driver(),
-                              (void*)NULL /* for emUSB we do not pass any handle */);
-}
-
-
 /* ------------------------------------------------------------------------------------- */
 
-uint32_t whd_bus_usb_attach(whd_driver_t whd_driver, /*cyhal_usb_t*/ void* usb_obj)
+uint32_t whd_bus_usb_attach(whd_driver_t whd_driver, cyhal_usb_t* usb_obj)
 {
     struct whd_bus_info* whd_bus_info;
 
@@ -187,6 +202,7 @@ void whd_bus_usb_detach(whd_driver_t whd_driver)
     }
     if (whd_driver->bus_priv != NULL)
     {
+        whd_bus_usb_deinit(whd_driver);
         whd_mem_free(whd_driver->bus_priv);
         whd_driver->bus_priv = NULL;
     }
@@ -199,14 +215,41 @@ void whd_bus_usb_detach(whd_driver_t whd_driver)
 whd_result_t whd_bus_usb_init(whd_driver_t whd_driver)
 {
     /* Initialize BULK vendor class */
-    whd_bus_usbh_class_init(whd_driver, true);
+    cy_rslt_t result;
+    whd_result_t status = whd_bus_rx_queue_init(whd_driver);
 
-    if (whd_bus_usb_dl_needed(whd_driver))
-    {
-        whd_bus_usb_download_firmware(whd_driver);
+    if (status != WHD_SUCCESS) {
+        return status;
     }
 
-    whd_bus_set_state(whd_driver, true);
+    if (cy_rtos_init_semaphore(&whd_driver->bus_priv->device_sem, 1, 0) != WHD_SUCCESS) {
+        whd_bus_rx_queue_deinit(whd_driver);
+        return WHD_HAL_ERROR;
+    }
+
+    if (cyhal_usb_init(whd_driver->bus_priv->usb_obj) != CY_RSLT_SUCCESS) {
+        whd_bus_rx_queue_deinit(whd_driver);
+        cy_rtos_deinit_semaphore(&whd_driver->bus_priv->device_sem);
+        return WHD_HAL_ERROR;
+    }
+
+    cyhal_usb_set_device_deletion_cb(whd_driver->bus_priv->usb_obj, whd_bus_usb_on_device_removed);
+    cyhal_usb_set_device_insertion_cb(whd_driver->bus_priv->usb_obj, whd_bus_usb_on_device_ready);
+
+    /* wait for USB initialization */
+
+    result = cy_rtos_get_semaphore(&whd_driver->bus_priv->device_sem, 10000, false);
+    if (result != CY_RSLT_SUCCESS) {
+        WPRINT_ERROR(("timed out waiting for USB device\n"));
+        cyhal_usb_deinit(whd_driver->bus_priv->usb_obj);
+        whd_bus_rx_queue_deinit(whd_driver);
+        cy_rtos_deinit_semaphore(&whd_driver->bus_priv->device_sem);
+        return WHD_TIMEOUT;
+    }
+
+    cyhal_usb_set_transfer_completion_cb(whd_driver->bus_priv->usb_obj, whd_bus_usb_on_receive);
+
+    whd_bus_set_state(whd_driver, WHD_TRUE);
     return WHD_SUCCESS;
 }
 
@@ -216,7 +259,15 @@ whd_result_t whd_bus_usb_init(whd_driver_t whd_driver)
  **************************************************************************************************/
 whd_result_t whd_bus_usb_deinit(whd_driver_t whd_driver)
 {
-    return WHD_SUCCESS;
+    if (whd_bus_is_up(whd_driver) == WHD_FALSE) {
+        return WHD_SUCCESS;
+    }
+
+    cy_rslt_t cy_result = cyhal_usb_deinit(whd_driver->bus_priv->usb_obj) ;
+    whd_result_t whd_result = whd_bus_rx_queue_deinit(whd_driver);
+    cy_rtos_deinit_semaphore(&whd_driver->bus_priv->device_sem);
+    whd_bus_set_state(whd_driver, WHD_FALSE);
+    return ((cy_result == CY_RSLT_SUCCESS) && (whd_result == WHD_SUCCESS)) ? WHD_SUCCESS : WHD_HAL_ERROR;
 }
 
 
@@ -225,6 +276,7 @@ whd_result_t whd_bus_usb_deinit(whd_driver_t whd_driver)
  **************************************************************************************************/
 static bool whd_bus_usb_dl_needed(whd_driver_t whd_driver)
 {
+    whd_result_t result;
     struct bootrom_id_le id;
 
     if (whd_driver == NULL)
@@ -234,16 +286,24 @@ static bool whd_bus_usb_dl_needed(whd_driver_t whd_driver)
 
     /* Check if firmware is already downloaded  by querying runtime ID */
     id.chip = 0xDEAD;
-    whd_bus_usb_dl_cmd(whd_driver, WHD_USB_DL_GETVER, &id, sizeof(id));
+    result = whd_bus_usb_dl_cmd(whd_driver, WHD_USB_DL_GETVER, &id, sizeof(id));
+    if (result != WHD_SUCCESS)
+    {
+        WPRINT_WHD_INFO(("Download command failed\n"));
+        return result;
+    }
 
-    WPRINT_WHD_INFO(("Chip %x rev 0x%x\n", id.chip, id.chiprev));
+    WPRINT_WHD_INFO(("Chip %d (0x%x) rev 0x%x\n", id.chip, id.chip, id.chiprev));
 
     if (id.chip == WHD_USB_POSTBOOT_ID)
     {
         WPRINT_WHD_INFO(("Firmware already downloaded\n"));
 
-        whd_bus_usb_dl_cmd(whd_driver, WHD_USB_DL_RESETCFG, &id, sizeof(id));
+        (void)whd_bus_usb_dl_cmd(whd_driver, WHD_USB_DL_RESETCFG, &id, sizeof(id));
         return false;
+    }
+    else {
+        whd_chip_set_chip_id(whd_driver, id.chip);
     }
 
     return true;
@@ -259,8 +319,7 @@ static whd_result_t whd_bus_usb_resetcfg(whd_driver_t whd_driver)
     struct bootrom_id_le id;
     uint32_t loop_cnt = 0;
 
-    do
-    {
+    do {
         cy_rtos_delay_milliseconds(WHD_USB_RESET_GETVER_SPINWAIT);
         loop_cnt++;
 
@@ -269,6 +328,7 @@ static whd_result_t whd_bus_usb_resetcfg(whd_driver_t whd_driver)
         result = whd_bus_usb_dl_cmd(whd_driver, WHD_USB_DL_GETVER, &id, sizeof(id));
         if (result != WHD_SUCCESS)
         {
+            WPRINT_WHD_INFO(("Download command failed\n"));
             return result;
         }
 
@@ -302,7 +362,12 @@ static whd_result_t whd_bus_usb_download_firmware(whd_driver_t whd_driver)
     uint32_t image_size;
     uint32_t size;
     uint32_t sent = 0;
-    uint32_t buff[WHD_USB_TRX_RDL_CHUNK];
+    uint8_t *buff = whd_mem_malloc(WHD_USB_TRX_RDL_CHUNK);
+
+    if (buff == NULL) {
+        WPRINT_WHD_ERROR(("Fatal error: could not allocate memory for buffer, %s failed at line %d\n", __func__, __LINE__));
+        return WHD_BADARG;
+    }
 
     struct rdl_state_le state;
 
@@ -313,13 +378,16 @@ static whd_result_t whd_bus_usb_download_firmware(whd_driver_t whd_driver)
     {
         WPRINT_WHD_ERROR(("Fatal error: download_resource doesn't exist, %s failed at line %d \n",
                           __func__, __LINE__));
+        whd_mem_free(buff);
+        return result;
     }
 
     if (image_size <= 0)
     {
         WPRINT_WHD_ERROR(("Fatal error: download_resource can't load with invalid size,"
                           "%s failed at line %d \n", __func__, __LINE__));
-        result = WHD_BADARG;
+        whd_mem_free(buff);
+        return WHD_BADARG;
     }
 
     /* Prepare USB boot loader for runtime image and check we are in the
@@ -328,7 +396,8 @@ static whd_result_t whd_bus_usb_download_firmware(whd_driver_t whd_driver)
     if ((result != WHD_SUCCESS) || (state.state != WHD_USB_DL_WAITING))
     {
         WPRINT_WHD_ERROR(("%s: Failed to DL_START\n", __FUNCTION__));
-        return 1;
+        whd_mem_free(buff);
+        return result;
     }
 
     /* Download firmware */
@@ -356,6 +425,11 @@ static whd_result_t whd_bus_usb_download_firmware(whd_driver_t whd_driver)
                                            /* size   */ &size,
                                            /* buffer */ buff));
 
+            if (size == 0)
+            {
+                break;
+            }
+
             /* Simply avoid having to send a ZLP by ensuring we never have an even
              * multiple of 64 */
             if (!(size % 64))
@@ -368,6 +442,8 @@ static whd_result_t whd_bus_usb_download_firmware(whd_driver_t whd_driver)
             if (result != WHD_SUCCESS)
             {
                 WPRINT_WHD_ERROR(("%s: Failed to write firmware image\n", __FUNCTION__));
+                whd_mem_free(buff);
+                return result;
             }
 
             sent += size;
@@ -375,37 +451,38 @@ static whd_result_t whd_bus_usb_download_firmware(whd_driver_t whd_driver)
 
         /* Read the status and restart if an error is reported */
         result = whd_bus_usb_dl_cmd(whd_driver, WHD_USB_DL_GETSTATE, &state, sizeof(state));
-        if (result)
+        if (result != WHD_SUCCESS)
         {
             WPRINT_WHD_ERROR(("%s: DL_GETSTATE Failed\n", __FUNCTION__));
-            return 1;
+            whd_mem_free(buff);
+            return result;
         }
+
 
         if ((state.state == WHD_USB_DL_BAD_HDR) || (state.state == WHD_USB_DL_BAD_CRC))
         {
             WPRINT_WHD_ERROR(("%s: Bad Hdr or Bad CRC state %lu\n\n", __FUNCTION__, state.state));
-            return 1;
+            whd_mem_free(buff);
+            return WHD_HAL_ERROR;
         }
+
+        cy_rtos_delay_milliseconds(1);
     }
     WPRINT_WHD_INFO(("FW download complete, wrote %u bytes\n\r", state.bytes));
+
+    whd_mem_free(buff);
 
     /* Start the image */
     WPRINT_WHD_INFO(("\n\rStart the FW image \n\r"));
     if (state.state == WHD_USB_DL_RUNNABLE)
     {
         whd_bus_usb_dl_go(whd_driver);
-
-        if (whd_bus_usb_resetcfg(whd_driver))
-        {
-            return 1;
-        }
-
         /* The USB Dongle may go for re-enumeration. */
     }
     else
     {
         WPRINT_WHD_ERROR(("%s: Dongle not runnable\n", __FUNCTION__));
-        return 1;
+        return WHD_HAL_ERROR;
     }
 
     return WHD_SUCCESS;
@@ -426,7 +503,7 @@ static whd_bool_t whd_bus_usb_wake_interrupt_present(whd_driver_t whd_driver)
  **************************************************************************************************/
 static uint32_t whd_bus_usb_packet_available_to_read(whd_driver_t whd_driver)
 {
-    return whd_bus_rx_queue_size();
+    return whd_bus_rx_queue_size(whd_driver);
 }
 
 
@@ -505,10 +582,10 @@ whd_result_t whd_bus_usb_read_frame(whd_driver_t whd_driver, whd_buffer_t* buffe
     CHECK_RETURN(whd_ensure_wlan_bus_is_up(whd_driver));
 
     /* Check if we have something in rx_queue */
-    if (whd_bus_rx_queue_size())
+    if (whd_bus_rx_queue_size(whd_driver))
     {
         /* Take a queue data */
-        whd_bus_rx_queue_dequeue(buffer);
+        whd_bus_rx_queue_dequeue(whd_driver, buffer);
         return WHD_SUCCESS;
     }
 
@@ -626,20 +703,267 @@ static whd_result_t whd_bus_usb_sleep(whd_driver_t whd_driver)
 /***************************************************************************************************
  * whd_bus_usb_wait_for_wlan_event
  **************************************************************************************************/
-void whd_usb_rx_thread_notify(void);
+void whd_usb_bus_enable_rx(whd_driver_t whd_driver);
 
 /***************************************************************************************************
  * whd_bus_usb_wait_for_wlan_event
  **************************************************************************************************/
-static whd_result_t whd_bus_usb_wait_for_wlan_event(whd_driver_t whd_driver,
-                                                    cy_semaphore_t* transceive_semaphore)
+static whd_result_t whd_bus_usb_wait_for_wlan_event(whd_driver_t whd_driver, cy_semaphore_t* transceive_semaphore)
 {
     whd_result_t result;
 
-    whd_usb_rx_thread_notify();
+    whd_usb_bus_enable_rx(whd_driver);
 
     result = cy_rtos_get_semaphore(transceive_semaphore, CY_RTOS_NEVER_TIMEOUT, WHD_FALSE);
     return result;
+}
+
+
+/***************************************************************************************************
+ * whd_usb_bus_enable_rx
+ **************************************************************************************************/
+void whd_usb_bus_enable_rx(whd_driver_t whd_driver)
+{
+    cyhal_usb_bulk_receive_schedule(whd_driver->bus_priv->usb_obj);
+}
+
+
+/***************************************************************************************************
+ * whd_usb_rx_thread
+ **************************************************************************************************/
+static void whd_bus_usb_on_receive(const void *data, size_t len)
+{
+    whd_driver_t whd_driver = cybsp_get_wifi_driver();
+    whd_buffer_t rx_buffer;
+    uint8_t *rec_buf;
+
+    if (whd_bus_is_up(whd_driver) == WHD_FALSE) {
+        cyhal_usb_bulk_receive_abort(whd_driver->bus_priv->usb_obj);
+        return;
+    }
+
+    if (whd_host_buffer_get(whd_driver, &rx_buffer, WHD_NETWORK_RX, (uint16_t)(WHD_USB_MAX_RECEIVE_BUF_SIZE), 0) != WHD_SUCCESS) {
+        WPRINT_WHD_ERROR(("whd_usb_rx: couldn't allocate buffer for new packet, dropping\n"));
+        return;
+    }
+
+    rec_buf = whd_buffer_get_current_piece_data_pointer(whd_driver, rx_buffer);
+    memcpy(rec_buf, data, len);
+
+    whd_buffer_set_size(whd_driver, rx_buffer, len);
+
+    /* always succeeds: if, after this call, the queue is full, we disable RX. */
+    whd_bus_rx_queue_enqueue(whd_driver, rx_buffer);
+
+    whd_thread_notify(whd_driver);
+
+    if (whd_bus_rx_queue_is_full(whd_driver)) {
+        cyhal_usb_bulk_receive_abort(whd_driver->bus_priv->usb_obj);
+    }
+}
+
+
+/***************************************************************************************************
+ * whd_bus_usb_dl_cmd
+ **************************************************************************************************/
+whd_result_t whd_bus_usb_dl_cmd(whd_driver_t whd_driver, uint8_t cmd, void* buffer, uint32_t buflen)
+{
+    cy_rslt_t result = cyhal_usb_dl_cmd(whd_driver->bus_priv->usb_obj, cmd, (cmd == WHD_USB_DL_GO) ? 1 : 0, buffer, buflen);
+    return (result == CY_RSLT_SUCCESS) ? WHD_SUCCESS : WHD_HAL_ERROR;
+}
+
+
+/***************************************************************************************************
+ * whd_bus_usb_dl_go
+ **************************************************************************************************/
+whd_result_t whd_bus_usb_dl_go(whd_driver_t whd_driver)
+{
+    return whd_bus_usb_dl_cmd(whd_driver, WHD_USB_DL_GO, NULL, 0);
+}
+
+
+/***************************************************************************************************
+ * whd_bus_usb_bulk_send
+ **************************************************************************************************/
+whd_result_t whd_bus_usb_bulk_send(whd_driver_t whd_driver, void* buffer, int len)
+{
+    cy_rslt_t result;
+    size_t buflen = (size_t)len;
+
+    /* Writes data to the BULK device */
+    result = cyhal_usb_bulk_send(whd_driver->bus_priv->usb_obj, buffer, &buflen);
+
+    if (result != CY_RSLT_SUCCESS)
+    {
+        WPRINT_WHD_ERROR(("BULK send failed: %d", result));
+        return WHD_HAL_ERROR;
+    }
+
+    return WHD_SUCCESS;
+}
+
+
+/*
+   The bootloader supports additional commands to read and write data to/from backplane addresses
+    DL_RDHW8: read an 8-bit value from a backplane address
+    DL_RDHW16: read a 16-bit value from a backplane address (must be 2-byte aligned)
+    DL_RDHW32: read a 32-bit value from a backplane address (must be 4-byte aligned)
+
+   For example, to read the first 16-bit word of 43236 CIS (the CIS region begins at offset 0x30 of
+      OTP, which starts at backplane address 0x18000800):
+    bmRequestType: 0xC1 (Read Vendor Interface)
+    bRequest: 0x11 (DL_RDHW16)
+    wValue:   0x0830 (lower 16 bits of backplane address)
+    wIndex:   0x1800 (upper 16 bits of backplane address)
+    wLength:  sizeof(hwacc_t)
+
+    response buffer should be a pointer to type hwacc_t; if successful, the value read will be in
+       the hwacc_t.data field
+    DL_WRHW: write a 8/16/32 bit value to a backplane address, observing byte alignment requirements
+
+   For example, to write a 32-bit word to backplane address 0x18000634:
+    bmRequestType: 0x41 (Write Vendor Interface)
+    bRequest: 0x14 (DL_WRHW)
+    wValue:   0x0001
+    wIndex:   0x0000
+    wLength:  sizeof(hwacc_t)
+
+    buffer should be a pointer to type hwacc_t:
+    hwacc.cmd  = 0x14 (DL_WRHW)
+    hwacc.addr = 0x18000634
+    hwacc.data = 32-bit value to write
+    hwacc.len  = 4
+ */
+
+
+/* Device data transfer functions */
+whd_result_t whd_bus_usb_send_ctrl(whd_driver_t whd_driver, void* buffer, uint32_t* len)
+{
+    cy_rslt_t result =  cyhal_usb_ctrl_send(whd_driver->bus_priv->usb_obj, buffer, len);
+    return (result == CY_RSLT_SUCCESS) ? WHD_SUCCESS : WHD_HAL_ERROR;
+}
+
+
+/***************************************************************************************************
+ * whd_bus_usb_receive_ctrl_buffer
+ **************************************************************************************************/
+whd_result_t whd_bus_usb_receive_ctrl_buffer(whd_driver_t whd_driver, whd_buffer_t* buffer)
+{
+    uint32_t size = WHD_USB_MAX_RECEIVE_BUF_SIZE;
+    whd_result_t status = whd_host_buffer_get(whd_driver, buffer, WHD_NETWORK_RX,
+            (unsigned short)(WHD_USB_MAX_RECEIVE_BUF_SIZE + (uint16_t)sizeof(whd_buffer_header_t)),
+            (whd_sdpcm_has_tx_packet(whd_driver) ? 0 : WHD_RX_BUF_TIMEOUT));
+
+    if (status != WHD_SUCCESS) {
+        return status;
+    }
+
+    cy_rslt_t result =  cyhal_usb_ctrl_receive(whd_driver->bus_priv->usb_obj, whd_buffer_get_current_piece_data_pointer(whd_driver, *buffer), &size);
+    return (result == CY_RSLT_SUCCESS) ? WHD_SUCCESS : WHD_HAL_ERROR;
+}
+
+
+/***************************************************************************************************
+ * whd_bus_usb_on_device_ready
+ **************************************************************************************************/
+static void whd_bus_usb_on_device_ready(cyhal_usb_devinfo_t *info)
+{
+    whd_driver_t whd_driver = cybsp_get_wifi_driver();
+
+    assert(info->vid == CY_USB_VENDOR_ID_CYPRESS);
+    assert(info->pid == CY_USB_4373_DEVICE_ID || info->pid == BRCM_USB_BCMFW_DEVICE_ID);
+
+    switch (info->pid) {
+        case CY_USB_4373_DEVICE_ID:
+            if (whd_bus_usb_dl_needed(whd_driver))
+            {
+                whd_bus_usb_download_firmware(whd_driver);
+            }
+            break;
+
+        case BRCM_USB_BCMFW_DEVICE_ID:
+            if (whd_bus_usb_resetcfg(whd_driver)) {
+                WPRINT_WHD_ERROR(("USB firmware downloaded, but reset failed"));
+                break;
+            }
+            cyhal_usb_bulk_receive_schedule(whd_driver->bus_priv->usb_obj);
+            cy_rtos_set_semaphore(&whd_driver->bus_priv->device_sem, false);
+            break;
+
+        default:
+            break;
+    }
+}
+
+
+/***************************************************************************************************
+ * whd_bus_usb_on_device_removed
+ **************************************************************************************************/
+static void whd_bus_usb_on_device_removed(cyhal_usb_devinfo_t *info)
+{
+    whd_driver_t whd_driver = cybsp_get_wifi_driver();
+
+    if (info->vid == CY_USB_VENDOR_ID_CYPRESS && (info->pid == BRCM_USB_BCMFW_DEVICE_ID || info->pid == CY_USB_4373_DEVICE_ID)) {
+        cyhal_usb_bulk_receive_abort(whd_driver->bus_priv->usb_obj);
+        whd_thread_notify(whd_driver);
+    }
+}
+
+
+/* Initialize rx_queue */
+whd_result_t whd_bus_rx_queue_init(whd_driver_t whd_driver)
+{
+    if (cy_rtos_queue_init(&whd_driver->bus_priv->queue, WHD_USB_RX_QUEUE_SIZE, sizeof(whd_buffer_t*)) != CY_RSLT_SUCCESS)
+    {
+        return WHD_QUEUE_ERROR;
+    }
+    return WHD_SUCCESS;
+}
+
+
+/* Deinitialize rx_queue */
+whd_result_t whd_bus_rx_queue_deinit(whd_driver_t whd_driver)
+{
+    if (cy_rtos_queue_deinit(&whd_driver->bus_priv->queue) != CY_RSLT_SUCCESS)
+    {
+        return WHD_QUEUE_ERROR;
+    }
+    return WHD_SUCCESS;
+}
+
+
+/* Checks if the queue is full */
+bool whd_bus_rx_queue_is_full(whd_driver_t whd_driver)
+{
+    size_t num_spaces;
+    cy_rtos_queue_space(&whd_driver->bus_priv->queue, &num_spaces);
+
+    return num_spaces ? false : true;
+}
+
+
+/* Returns the total number of elements in the queue */
+size_t whd_bus_rx_queue_size(whd_driver_t whd_driver)
+{
+    size_t num = 0;
+    cy_rtos_queue_count(&whd_driver->bus_priv->queue, &num);
+    return num;
+}
+
+
+/* Adds an element to the end of the queue  */
+whd_result_t whd_bus_rx_queue_enqueue(whd_driver_t whd_driver, whd_buffer_t* data)
+{
+    cy_rslt_t status = cy_rtos_queue_put(&whd_driver->bus_priv->queue, &data);
+    return status ? WHD_QUEUE_ERROR : WHD_SUCCESS;
+}
+
+
+/* Removes an element from the front of the queue */
+whd_result_t whd_bus_rx_queue_dequeue(whd_driver_t whd_driver, whd_buffer_t* data)
+{
+    cy_rslt_t status = cy_rtos_queue_get(&whd_driver->bus_priv->queue, data);
+    return status ? WHD_QUEUE_ERROR : WHD_SUCCESS;
 }
 
 
