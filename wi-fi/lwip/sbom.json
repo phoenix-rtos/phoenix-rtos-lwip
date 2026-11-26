@@ -1,0 +1,169 @@
+{
+	"bomFormat": "CycloneDX",
+	"specVersion": "1.6",
+	"version": 1,
+	"components": [
+		{
+			"type": "library",
+			"bom-ref": "wifi-mw-core",
+			"name": "wifi-mw-core",
+			"description": "lwIP network interface integration for WHD (lwip-whd-port)",
+			"supplier": {
+				"name": "Infineon Technologies AG (Cypress Semiconductor)",
+				"url": [
+					"https://github.com/Infineon/wifi-mw-core"
+				]
+			},
+			"licenses": [
+				{
+					"license": {
+						"name": "LicenseRef-Cypress-EULA",
+						"url": "https://github.com/Infineon/wifi-mw-core/blob/release-v3.1.1/EULA.txt"
+					}
+				}
+			],
+			"evidence": {
+				"occurrences": [
+					{
+						"location": "cy_lwip.c"
+					},
+					{
+						"location": "cy_lwip.h"
+					},
+					{
+						"location": "cy_lwip_dhcp_server.c"
+					},
+					{
+						"location": "cy_lwip_dhcp_server.h"
+					},
+					{
+						"location": "cy_lwip_error.h"
+					},
+					{
+						"location": "cy_lwip_log.h"
+					},
+					{
+						"location": "cy_wifimwcore_eapol.h"
+					}
+				]
+			},
+			"pedigree": {
+				"ancestors": [
+					{
+						"type": "library",
+						"name": "wifi-mw-core",
+						"version": "release-v3.1.1",
+						"purl": "pkg:github/infineon/wifi-mw-core@release-v3.1.1#lwip-whd-port"
+					}
+				],
+				"notes": "Closest releases 3.1.0 and 3.1.1, .c files heavily modified."
+			}
+		},
+		{
+			"type": "library",
+			"bom-ref": "connectivity-utilities-mw",
+			"name": "connectivity-utilities",
+			"version": "release-v3.0.3",
+			"description": "Middleware result codes",
+			"supplier": {
+				"name": "Infineon Technologies AG (Cypress Semiconductor)",
+				"url": [
+					"https://github.com/Infineon/connectivity-utilities"
+				]
+			},
+			"licenses": [
+				{
+					"license": {
+						"name": "LicenseRef-Cypress-EULA",
+						"url": "https://github.com/Infineon/connectivity-utilities/blob/release-v3.0.3/EULA.txt"
+					}
+				}
+			],
+			"purl": "pkg:github/infineon/connectivity-utilities@release-v3.0.3",
+			"evidence": {
+				"occurrences": [
+					{
+						"location": "cy_result_mw.h"
+					}
+				]
+			}
+		},
+		{
+			"type": "library",
+			"bom-ref": "whd-bsp-integration",
+			"name": "whd-bsp-integration",
+			"description": "WHD board integration and lwIP network buffer management",
+			"supplier": {
+				"name": "Infineon Technologies AG (Cypress Semiconductor)",
+				"url": [
+					"https://github.com/Infineon/whd-bsp-integration"
+				]
+			},
+			"licenses": [
+				{
+					"license": {
+						"id": "Apache-2.0"
+					}
+				}
+			],
+			"evidence": {
+				"occurrences": [
+					{
+						"location": "cybsp_wifi.c"
+					},
+					{
+						"location": "cybsp_wifi.h"
+					},
+					{
+						"location": "cy_network_buffer_lwip.c"
+					},
+					{
+						"location": "cy_network_buffer.h"
+					}
+				]
+			},
+			"pedigree": {
+				"ancestors": [
+					{
+						"type": "library",
+						"name": "whd-bsp-integration",
+						"version": "release-v2.0.0",
+						"purl": "pkg:github/infineon/whd-bsp-integration@release-v2.0.0"
+					}
+				]
+			}
+		},
+		{
+			"type": "library",
+			"bom-ref": "cypress-bsp",
+			"name": "cypress-bsp",
+			"description": "Board support package skeleton (cybsp)",
+			"supplier": {
+				"name": "Infineon Technologies AG (Cypress Semiconductor)"
+			},
+			"licenses": [
+				{
+					"license": {
+						"id": "Apache-2.0"
+					}
+				}
+			],
+			"evidence": {
+				"occurrences": [
+					{
+						"location": "cybsp.c"
+					},
+					{
+						"location": "cybsp.h"
+					},
+					{
+						"location": "cybsp_types.h"
+					}
+				]
+			},
+			"pedigree": {
+				"notes": "From an Infineon ModusToolbox BSP (2021, commit 980f922)."
+			}
+		}
+	]
+}

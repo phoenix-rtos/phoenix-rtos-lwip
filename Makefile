@@ -8,6 +8,8 @@
 
 include ../phoenix-rtos-build/Makefile.common
 
+REPO_LICENSE := BSD-3-Clause
+
 # set local path manually as we're including other Makefiles here (as an empty var - TOPDIR)
 LOCAL_DIR :=
 
@@ -41,6 +43,8 @@ SRCS := $(LWIP_SRCS)
 LOCAL_CFLAGS += -Wno-char-subscripts -Wno-format-zero-length
 # don't install include subdir contents, these are actually internal headers
 LOCAL_HEADER_DIR := nothing
+# IMPORTANT: on lib-lwip bumps, update the purl and the cherry-pick list (pedigree.patches) in sbom.json
+LOCAL_SBOM := sbom.json $(if $(filter yes,$(LWIP_G3_BUILD)),g3/sbom.json)
 include $(static-lib.mk)
 
 # should define NET_DRIVERS and platform driver sources
