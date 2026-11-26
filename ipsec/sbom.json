@@ -1,0 +1,216 @@
+{
+	"bomFormat": "CycloneDX",
+	"specVersion": "1.6",
+	"version": 1,
+	"components": [
+		{
+			"type": "library",
+			"bom-ref": "embedded-ipsec",
+			"name": "embedded-ipsec",
+			"description": "embedded IPsec: IPsec tunnel mode with manual keying for small systems",
+			"supplier": {
+				"name": "Niklaus Schild and Christian Scheurer (HTI Biel/Bienne)",
+				"url": [
+					"http://www.christianscheurer.ch"
+				]
+			},
+			"licenses": [
+				{
+					"license": {
+						"id": "BSD-3-Clause"
+					}
+				}
+			],
+			"evidence": {
+				"occurrences": [
+					{
+						"location": "ah.c"
+					},
+					{
+						"location": "ah.h"
+					},
+					{
+						"location": "des.c"
+					},
+					{
+						"location": "des.h"
+					},
+					{
+						"location": "esp.c"
+					},
+					{
+						"location": "esp.h"
+					},
+					{
+						"location": "ipsec.c"
+					},
+					{
+						"location": "ipsec.h"
+					},
+					{
+						"location": "ipsecdev.c"
+					},
+					{
+						"location": "ipsecdev.h"
+					},
+					{
+						"location": "md5.c"
+					},
+					{
+						"location": "md5.h"
+					},
+					{
+						"location": "sha1.c"
+					},
+					{
+						"location": "sha1.h"
+					},
+					{
+						"location": "util.c"
+					},
+					{
+						"location": "util.h"
+					}
+				]
+			},
+			"pedigree": {
+				"notes": "2003 code, heavily adapted."
+			},
+			"components": [
+				{
+					"type": "library",
+					"bom-ref": "embedded-ipsec-openssl",
+					"name": "openssl",
+					"description": "DES/3DES and SHA-1 code extracted from OpenSSL (Eric Young's SSLeay-era implementations)",
+					"supplier": {
+						"name": "OpenSSL Project and Eric Young",
+						"url": [
+							"https://www.openssl.org"
+						]
+					},
+					"licenses": [
+						{
+							"license": {
+								"id": "OpenSSL"
+							}
+						}
+					],
+					"evidence": {
+						"occurrences": [
+							{
+								"location": "des.c"
+							},
+							{
+								"location": "sha1.c"
+							}
+						]
+					},
+					"pedigree": {
+						"notes": "OpenSSL 0.9.x era."
+					}
+				}
+			]
+		},
+		{
+			"type": "library",
+			"bom-ref": "openwall-md5",
+			"name": "openwall-md5",
+			"description": "OpenSSL-compatible MD5 implementation by Solar Designer",
+			"supplier": {
+				"name": "Alexander Peslyak (Solar Designer)",
+				"url": [
+					"https://openwall.info/wiki/people/solar/software/public-domain-source-code/md5"
+				]
+			},
+			"licenses": [
+				{
+					"license": {
+						"name": "LicenseRef-Openwall-Public-Domain",
+						"text": {
+							"content": "Public domain, with a cut-down BSD license as fallback (see md5_imp.c)"
+						},
+						"url": "https://openwall.info/wiki/people/solar/software/public-domain-source-code/md5"
+					}
+				}
+			],
+			"evidence": {
+				"occurrences": [
+					{
+						"location": "md5_imp.c"
+					},
+					{
+						"location": "md5_imp.h"
+					}
+				]
+			}
+		},
+		{
+			"type": "library",
+			"bom-ref": "embeddedknowledge-aes",
+			"name": "embeddedknowledge-aes",
+			"description": "Table-based AES implementation for embedded systems",
+			"supplier": {
+				"name": "embeddedknowledge.blogspot.com",
+				"url": [
+					"http://embeddedknowledge.blogspot.com/2012/03/optimized-aes-source-code-for-embedded.html"
+				]
+			},
+			"licenses": [
+				{
+					"license": {
+						"name": "LicenseRef-Public-Domain",
+						"text": {
+							"content": "Public domain (stated in aes.c)"
+						}
+					}
+				}
+			],
+			"evidence": {
+				"occurrences": [
+					{
+						"location": "aes.c"
+					},
+					{
+						"location": "aes.h"
+					}
+				]
+			}
+		},
+		{
+			"type": "library",
+			"bom-ref": "libtomcrypt",
+			"name": "libtomcrypt",
+			"description": "SHA-256 compression function (the HMAC wrapper is Phoenix-written)",
+			"supplier": {
+				"name": "LibTom Projects",
+				"url": [
+					"https://github.com/libtom/libtomcrypt"
+				]
+			},
+			"licenses": [
+				{
+					"expression": "LicenseRef-Public-Domain OR WTFPL"
+				}
+			],
+			"cpe": "cpe:2.3:a:libtom:libtomcrypt:1.18.2:*:*:*:*:*:*:*",
+			"evidence": {
+				"occurrences": [
+					{
+						"location": "sha256.c"
+					}
+				]
+			},
+			"pedigree": {
+				"ancestors": [
+					{
+						"type": "library",
+						"name": "libtomcrypt",
+						"version": "v1.18.2",
+						"purl": "pkg:github/libtom/libtomcrypt@v1.18.2"
+					}
+				],
+				"notes": "sha256.c is identical in releases 1.18.0 to 1.18.2. Heavily adapted."
+			}
+		}
+	]
+}

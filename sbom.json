@@ -1,0 +1,485 @@
+{
+	"bomFormat": "CycloneDX",
+	"specVersion": "1.6",
+	"version": 1,
+	"components": [
+		{
+			"type": "library",
+			"bom-ref": "lwip",
+			"name": "lwip",
+			"version": "2.1.2",
+			"description": "lwIP TCP/IP stack, Phoenix-RTOS fork",
+			"supplier": {
+				"name": "lwIP project",
+				"url": [
+					"https://savannah.nongnu.org/projects/lwip/"
+				]
+			},
+			"licenses": [
+				{
+					"license": {
+						"id": "BSD-3-Clause"
+					}
+				}
+			],
+			"cpe": "cpe:2.3:a:lwip_project:lwip:2.1.2:*:*:*:*:*:*:*",
+			"purl": "pkg:github/phoenix-rtos/lwip@cac552df1fc95c363423f3dc1c8d8ff0d586e2a5",
+			"externalReferences": [
+				{
+					"type": "vcs",
+					"url": "https://github.com/phoenix-rtos/lwip"
+				},
+				{
+					"type": "website",
+					"url": "https://savannah.nongnu.org/projects/lwip/"
+				}
+			],
+			"evidence": {
+				"occurrences": [
+					{
+						"location": "lib-lwip/src"
+					}
+				]
+			},
+			"pedigree": {
+				"ancestors": [
+					{
+						"type": "library",
+						"name": "lwip",
+						"version": "2.1.2",
+						"cpe": "cpe:2.3:a:lwip_project:lwip:2.1.2:*:*:*:*:*:*:*",
+						"purl": "pkg:github/lwip-tcpip/lwip@159e31b689577dbf69cf0683bbaffbd71fa5ee10"
+					}
+				],
+				"notes": "STABLE-2_1_2_RELEASE (159e31b6) plus 52 commits on STABLE-2_1_x_phoenix: 30 upstream cherry-picks, listed in patches, and 22 Phoenix changes. STABLE-2_1_3_RELEASE is not merged, so about 30 of its fixes are missing, including CVE-2020-22283 (icmp6) and a double free in tcp_split_unsent_seg(). Match advisories against 2.1.2.",
+				"patches": [
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/10e0130a4aaf59d5e2377f77c5d7123bb8e38146"
+						},
+						"resolves": [
+							{
+								"type": "enhancement",
+								"name": "netbiosns_name_decode: Take CONST char* as first argument"
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/92a18bf6382077c88b11126b1e662dfb5386e637"
+						},
+						"resolves": [
+							{
+								"type": "defect",
+								"name": "Fix bug #55078: Add custom data to pbuf struct",
+								"id": "bug #55078",
+								"references": [
+									"https://savannah.nongnu.org/bugs/?55078"
+								]
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/dcb29c591fdac0f073c4206e60e1fb94a577e0b8"
+						},
+						"resolves": [
+							{
+								"type": "defect",
+								"name": "nd6: fix copying more than one DNS server"
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/926e39935517acc16856ddd44598b3f7815efeba"
+						},
+						"resolves": [
+							{
+								"type": "defect",
+								"name": "Fix bug #55513: Uninitialized variable in struct netconn",
+								"id": "bug #55513",
+								"references": [
+									"https://savannah.nongnu.org/bugs/?55513"
+								]
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/8bf2e21b4d9f3d3119542deb161e3d4f7b3c280a"
+						},
+						"resolves": [
+							{
+								"type": "enhancement",
+								"name": "TCP/UDP documentation: Add reference to PCB mempool #defines"
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/a215eba50eae2320bf9e10499f6b05d9c7639074"
+						},
+						"resolves": [
+							{
+								"type": "enhancement",
+								"name": "Add documentation on how to debug memory pool sizes"
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/3efc43531b2ee1ee21442bd43b0c499859fbddd2"
+						},
+						"resolves": [
+							{
+								"type": "defect",
+								"name": "Fix bug #55536: lwIP 2.1.2: netconn_delete() called twice from lwip_accept()",
+								"id": "bug #55536",
+								"references": [
+									"https://savannah.nongnu.org/bugs/?55536"
+								]
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/941300c21c45a4dbf1c074b29a9ca3c88c9f6553"
+						},
+						"resolves": [
+							{
+								"type": "defect",
+								"name": "Apply patch #9737: Fix DHCPv6 DNS server assignment",
+								"id": "patch #9737",
+								"references": [
+									"https://savannah.nongnu.org/patch/?9737"
+								]
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/4c19a909c20abb9bd78c4c52da0e7154e5d67c24"
+						},
+						"resolves": [
+							{
+								"type": "defect",
+								"name": "Fix bug #55537: Crash in SYN_SENT state when TCP_INPUT_DEBUG logs are ON",
+								"id": "bug #55537",
+								"references": [
+									"https://savannah.nongnu.org/bugs/?55537"
+								]
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/ed561a578b3283593c38a206d4a9b735e9d84758"
+						},
+						"resolves": [
+							{
+								"type": "enhancement",
+								"name": "tcp: improve debug message a little"
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/2cc420e434744f9f217f2e68f39cf08379517a94"
+						},
+						"resolves": [
+							{
+								"type": "defect",
+								"name": "mqtt: remove bad assert in mqtt_message_received()"
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/8f2f43f0937dcb192351f89df78157a814f37b21"
+						},
+						"resolves": [
+							{
+								"type": "enhancement",
+								"name": "Implement RFC4075 Receive SNTP servers via DHCPv6"
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/e479bd56dfee63b96c837c54b6906b55ee5249b7"
+						},
+						"resolves": [
+							{
+								"type": "defect",
+								"name": "Fix LWIP_ERROR macro - it should never be fatal (LWIP_ASSERT)"
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/153c295b6faa32697e8794039a69b84b0a9d0652"
+						},
+						"resolves": [
+							{
+								"type": "enhancement",
+								"name": "altcp_tls_mbedtls: use mbedtls_entropy_func for mbedtls_ctr_drbg_seed"
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/54448559bbbde6bec74eb41234ecfd0ab77cd74b"
+						},
+						"resolves": [
+							{
+								"type": "enhancement",
+								"name": "altcp_tls_mbedtls: add debug output of mbedtls library"
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/6f232b7c3f04e80465a9edb5805dbf90f58fb515"
+						},
+						"resolves": [
+							{
+								"type": "enhancement",
+								"name": "altcp_tls_mbedtls: add session tickes, improve configuration for session cache"
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/3f583a17575f5180d767c9d9eaf5ef3a5aa21501"
+						},
+						"resolves": [
+							{
+								"type": "enhancement",
+								"name": "altcp_tls: add functions to create servers with multiple certificates"
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/282389a3325d71e8c6ce7dbe1ceb3fd6875d9051"
+						},
+						"resolves": [
+							{
+								"type": "defect",
+								"name": "altcp_tls_mbedtls: listen: free members of the ssl context"
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/b298afabdc0daf7a02d9dc9f6a719d7cee1008f2"
+						},
+						"resolves": [
+							{
+								"type": "enhancement",
+								"name": "altcp_tls_mbedtls: remove entropy/ctr_drbg from altcp_tls_config struct"
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/b04d8a6a6caed42ea05e37b2d93b421de554f6df"
+						},
+						"resolves": [
+							{
+								"type": "enhancement",
+								"name": "altcp: support for setting keepalive parameters"
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/3cb6ae77708feb3cf9c3b0b83c4cc4164a7ad527"
+						},
+						"resolves": [
+							{
+								"type": "defect",
+								"name": "altcp_tls: assert in altcp_mbedtls_bio_recv if bad state"
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/91037b4c287e1a124ff5801222e4b8e04050ea42"
+						},
+						"resolves": [
+							{
+								"type": "enhancement",
+								"name": "Add testcase for bug #55171: Binding UDP PCB with different IP type PCBs does not work",
+								"id": "bug #55171",
+								"references": [
+									"https://savannah.nongnu.org/bugs/?55171"
+								]
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/2ff0db9a9b047d1c94ddbeea010561d1b9032101"
+						},
+						"resolves": [
+							{
+								"type": "defect",
+								"name": "Fix bug #55171: Binding UDP PCB with different IP type PCBs does not work",
+								"id": "bug #55171",
+								"references": [
+									"https://savannah.nongnu.org/bugs/?55171"
+								]
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/2f098c42a7e7218a3cf6ce41cadc1aa1cfeede83"
+						},
+						"resolves": [
+							{
+								"type": "defect",
+								"name": "Fix compile of UDP unit test"
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/752cdb1a53863ce241b1eb9e712bd223b6556360"
+						},
+						"resolves": [
+							{
+								"type": "defect",
+								"name": "udp: fix udp_bind for IPADDR_TYPE_ANY"
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/96548ede2b9fcf077e579098b1db9ed397bc7032"
+						},
+						"resolves": [
+							{
+								"type": "enhancement",
+								"name": "PPP, PPPoE: rename PPPOE_TODO to PPPOE_SCNAME_SUPPORT, prepare service name and concentrator support"
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/7eab5947af4dca53b0d3306788c75bd96ebd8e13"
+						},
+						"resolves": [
+							{
+								"type": "defect",
+								"name": "PPP, PPPoE: fix build when PPPOE_SCNAME_SUPPORT is defined"
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/48615984c78ed9ba7b0af3f4ddf8177aa7551891"
+						},
+						"resolves": [
+							{
+								"type": "enhancement",
+								"name": "PPP, PPPoE: remove leftover from PPPOE_SCNAME_SUPPORT support"
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/c02fea096118930d866ee1572600c7c3c9d62e63"
+						},
+						"resolves": [
+							{
+								"type": "enhancement",
+								"name": "PPP, PPPoE: use service name and concentrator name"
+							}
+						]
+					},
+					{
+						"type": "cherry-pick",
+						"diff": {
+							"url": "https://github.com/lwip-tcpip/lwip/commit/3b5eb7ca90f130c6e31f42cb4c6883ef80a5faef"
+						},
+						"resolves": [
+							{
+								"type": "defect",
+								"name": "udp_bind: fix missing parenthesis warning"
+							}
+						]
+					}
+				]
+			},
+			"components": [
+				{
+					"type": "library",
+					"bom-ref": "lwip-polarssl",
+					"name": "polarssl",
+					"description": "MD4, MD5, SHA-1 and DES primitives bundled with lwIP for PPP authentication (CHAP, MSCHAP)",
+					"supplier": {
+						"name": "PolarSSL (Paul Bakker), based on XySSL (Christophe Devine)"
+					},
+					"licenses": [
+						{
+							"license": {
+								"id": "BSD-3-Clause"
+							}
+						}
+					],
+					"evidence": {
+						"occurrences": [
+							{
+								"location": "lib-lwip/src/netif/ppp/polarssl/md4.c"
+							},
+							{
+								"location": "lib-lwip/src/netif/ppp/polarssl/md5.c"
+							},
+							{
+								"location": "lib-lwip/src/netif/ppp/polarssl/sha1.c"
+							},
+							{
+								"location": "lib-lwip/src/netif/ppp/polarssl/des.c"
+							}
+						]
+					},
+					"pedigree": {
+						"notes": "2009-era PolarSSL, trimmed by lwIP."
+					}
+				}
+			]
+		}
+	]
+}

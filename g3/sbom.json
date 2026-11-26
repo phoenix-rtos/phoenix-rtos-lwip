@@ -1,0 +1,48 @@
+{
+	"bomFormat": "CycloneDX",
+	"specVersion": "1.6",
+	"version": 1,
+	"components": [
+		{
+			"type": "library",
+			"bom-ref": "lwip-lowpan6-g3",
+			"name": "lwip-lowpan6-g3",
+			"description": "G3-PLC 6LoWPAN adaptation layer: Phoenix-RTOS fork of lwIP's 6LoWPAN implementation, replacing it in G3 builds",
+			"supplier": {
+				"name": "Phoenix Systems",
+				"url": [
+					"https://phoenix-rtos.com"
+				]
+			},
+			"licenses": [
+				{
+					"license": {
+						"id": "BSD-3-Clause"
+					}
+				}
+			],
+			"evidence": {
+				"occurrences": [
+					{
+						"location": "lowpan6_g3.c"
+					},
+					{
+						"location": "lowpan6_common.c"
+					}
+				]
+			},
+			"pedigree": {
+				"ancestors": [
+					{
+						"type": "library",
+						"name": "lwip",
+						"version": "2.1.2",
+						"cpe": "cpe:2.3:a:lwip_project:lwip:2.1.2:*:*:*:*:*:*:*",
+						"purl": "pkg:github/phoenix-rtos/lwip@cac552df1fc95c363423f3dc1c8d8ff0d586e2a5"
+					}
+				],
+				"notes": "Forked from lwIP's src/netif/lowpan6.c and src/netif/lowpan6_common.c and extended for G3-PLC. lwIP's own copies are excluded from G3 builds, so lwIP 6LoWPAN advisories apply to these files instead. Upstream fixes to src/netif/lowpan6*.c are not picked up by submodule bumps and must be ported by hand."
+			}
+		}
+	]
+}
