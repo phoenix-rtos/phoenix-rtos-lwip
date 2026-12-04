@@ -16,10 +16,13 @@
 #if LWIP_NETPACKET
 
 #include "lwip/netifapi.h"
+#include "lwip/ip.h"
 
 #include <netpacket/packet.h>
 
 struct netpacket_pcb {
+	/* lwip accesses every pcb as struct ip_pcb (conn->pcb.ip) */
+	IP_PCB;
 	struct netpacket_pcb *next;
 	struct netconn *conn;
 	struct netif *netif;

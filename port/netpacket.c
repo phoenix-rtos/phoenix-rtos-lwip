@@ -19,6 +19,7 @@
 #include "netpacket.h"
 
 #include <net/ethernet.h>
+#include <string.h>
 
 
 static void netpacket_linkoutput_full(struct netif *netif, struct pbuf *p, struct netpacket_pcb *from_pcb);
@@ -35,8 +36,8 @@ struct netpacket_pcb *netpacket_new(struct netconn *conn, u16_t proto)
 
 	pcb = (struct netpacket_pcb *)memp_malloc(MEMP_NETPACKET_PCB);
 	if (pcb != NULL) {
+		memset(pcb, 0, sizeof(*pcb));
 		pcb->conn = conn;
-		pcb->netif = NULL;
 		pcb->type = (conn->type == NETCONN_NETPACKET_RAW) ? SOCK_RAW : SOCK_DGRAM;
 		pcb->protocol = proto;
 		pcb->next = netpacket_pcbs;
