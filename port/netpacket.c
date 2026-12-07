@@ -96,9 +96,16 @@ err_t netpacket_sendto(struct netpacket_pcb *pcb, struct pbuf *p, u8_t *dst_addr
 
 	LWIP_ASSERT_CORE_LOCKED();
 
+	if (pcb->netif == NULL) {
+		return ERR_CONN;
+	}
+
 	switch (pcb->type) {
 		case SOCK_RAW:
-			LWIP_ASSERT("netpacket_sendto: dst_addr must be NULL in SOCK_RAW connection", dst_addr == NULL);
+			/* the frame already carries its destination - ignore dst_addr */
+			if (p->tot_len < (sizeof(struct eth_hdr) - ETH_PAD_SIZE)) {
+				return ERR_VAL;
+			}
 #if ETH_PAD_SIZE != 0
 			/* add ethpad (not added by user) */
 			packet = pbuf_alloc(PBUF_RAW, ETH_PAD_SIZE, PBUF_POOL);
@@ -112,7 +119,9 @@ err_t netpacket_sendto(struct netpacket_pcb *pcb, struct pbuf *p, u8_t *dst_addr
 #endif
 			break;
 		case SOCK_DGRAM:
-			LWIP_ASSERT("netpacket_sendto: dst_addr cannot be NULL in SOCK_DGRAM connection", dst_addr != NULL);
+			if ((dst_addr == NULL) || (dst_addr_len != ETH_HWADDR_LEN)) {
+				return ERR_VAL;
+			}
 
 			/* prefix data in given buffer with ethernet header */
 			packet = pbuf_alloc(PBUF_RAW, sizeof(struct eth_hdr), PBUF_POOL);
