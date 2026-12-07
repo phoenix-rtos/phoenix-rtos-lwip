@@ -1,0 +1,20 @@
+port/netpacket.c
+  s_9249e0daca8d51::t_4b192da74356a0 99-102,105,122-124
+  s_9249e0daca8d51::t_2f4d2aada7ec85 106-108
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a32aba0ef92c008a5f421b1aa73bd485db4d5f0d",
+  "prompts": {},
+  "sessions": {
+    "s_9249e0daca8d51": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "19f7aee4-564a-4f19-a4cf-f4164fcf534e",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Marek Białowąs <marek.bialowas@phoenix-rtos.com>"
+    }
+  }
+}
