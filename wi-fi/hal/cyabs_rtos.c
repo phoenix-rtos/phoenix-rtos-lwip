@@ -187,7 +187,7 @@ cy_rslt_t cy_rtos_get_semaphore(cy_semaphore_t *semaphore, cy_time_t timeout_ms,
 	int err = EOK;
 	time_t timeout = 0, now, when = 0;
 
-	if (semaphore == NULL)
+	if (semaphore == NULL || semaphore->cond == 0 || semaphore->mutex == 0)
 		return CY_RTOS_BAD_PARAM;
 
 	if (timeout_ms && timeout_ms != CY_RTOS_NEVER_TIMEOUT) {
@@ -212,6 +212,10 @@ cy_rslt_t cy_rtos_get_semaphore(cy_semaphore_t *semaphore, cy_time_t timeout_ms,
 		if ((err = condWait(semaphore->cond, semaphore->mutex, timeout)) == -ETIME)
 			break;
 
+		if (err < 0 && err != -ETIME) {
+			break;
+		}
+
 		if (timeout) {
 			gettime(&now, NULL);
 
@@ -231,7 +235,7 @@ cy_rslt_t cy_rtos_get_semaphore(cy_semaphore_t *semaphore, cy_time_t timeout_ms,
 cy_rslt_t cy_rtos_set_semaphore(cy_semaphore_t *semaphore, bool in_isr)
 {
 	// NOTE: ignore in_isr (we don't use semaphores in ISR)
-	if (semaphore == NULL)
+	if (semaphore == NULL || semaphore->cond == 0 || semaphore->mutex == 0)
 		return CY_RTOS_BAD_PARAM;
 
 	mutexLock(semaphore->mutex);
@@ -251,7 +255,7 @@ cy_rslt_t cy_rtos_deinit_semaphore(cy_semaphore_t *semaphore)
 {
 	cy_log_msg(CYLF_RTOS, CY_LOG_DEBUG, "cy_rtos_deinit_semaphore (semaphore=%p)\n", semaphore);
 
-	if (semaphore == NULL) {
+	if (semaphore == NULL || semaphore->cond == 0 || semaphore->mutex == 0) {
 		return CY_RTOS_BAD_PARAM;
 	}
 
