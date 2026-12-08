@@ -735,7 +735,7 @@ static int wifi_sta_connect(void)
 static void wifi_sta_disconnect(void)
 {
 	if (wifi_get_state(&wifi_common.sta) != wifi_running) {
-		wm_cy_log_msg(CYLF_MIDDLEWARE, CY_LOG_ERR, "STA is not connected\n");
+		wm_cy_log_msg(CYLF_MIDDLEWARE, CY_LOG_INFO, "STA is not connected\n");
 		return;
 	}
 	wifi_remove_interface(&wifi_common.sta.iface);
@@ -1360,7 +1360,15 @@ static void wifi_ctrl_thread(void *arg)
 					wifi_init();
 				}
 				else if (size == CONST_STRLEN("off") && strncmp("off", data, size) == 0) {
+					pid_t msgpid = msg.pid, selfpid = getpid();
+					if (msgpid == selfpid) {
+						msg.o.err = EOK;
+						msgRespond(wifi_common.ctrl.port, &msg, rid);
+					}
 					wifi_deinit();
+					if (msgpid == selfpid) {
+						continue;
+					}
 				}
 				else {
 					wm_cy_log_msg(CYLF_MIDDLEWARE, CY_LOG_ERR, "got unknown Wi-Fi command: %.*s\n", (int)size, data);
