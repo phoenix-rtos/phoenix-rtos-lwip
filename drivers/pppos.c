@@ -40,10 +40,6 @@
 #endif
 
 
-#ifndef PPPOS_USE_CONFIG_FILE
-#define PPPOS_USE_CONFIG_FILE 0
-#endif
-
 /* if 1 - use blocking read with VMIN=0, VTIME=1 */
 #ifndef PPPOS_USE_BLOCKING_READ
 #define PPPOS_USE_BLOCKING_READ 1
@@ -81,10 +77,7 @@ typedef struct
 
 	const char *serialdev_fn;
 	const char *serialat_fn;
-#if PPPOS_USE_CONFIG_FILE
-	const char *config_path;
-	char apn[64];
-#endif
+
 	int fd;
 
 	volatile int thread_running;
@@ -589,13 +582,6 @@ static void pppos_mainLoop(void* _state)
 			goto fail;
 #endif
 
-#if PPPOS_USE_CONFIG_FILE
-		mutexLock(state->lock);
-		while (!state->apn[0])
-			condWait(state->cond, state->lock, 0);
-		mutexUnlock(state->lock);
-#endif
-
 		if (!at_is_responding(state->fd, 1000)) {
 			goto fail;
 		}
@@ -608,21 +594,6 @@ static void pppos_mainLoop(void* _state)
 
 			at_cmd += 1;
 		}
-
-#if PPPOS_USE_CONFIG_FILE
-		{ /* Configure APN */
-			char at_set_apn[256];
-			if (snprintf(at_set_apn, sizeof(at_set_apn), "AT+CGDCONT=1,\"IP\",\"%s\"\r\n", state->apn) >= sizeof(at_set_apn)) {
-				log_error("APN name too long");
-				goto fail;
-			}
-
-			if ((res = at_send_cmd(state->fd, at_set_apn, 3000)) != AT_RESULT_OK) {
-				log_warn("failed to set APN, retrying");
-				goto fail;
-			}
-		}
-#endif
 
 		/* Some modems hanging on PPPOS_MODEM_AT_CONNECT_CMD, some returning error when not ready yet.
 		 * Retrying until receive AT_RESULT_CONNECT or standard timeout is reached (res < 0)
@@ -678,66 +649,10 @@ fail:
 
 static int pppos_netifUp(pppos_priv_t *state)
 {
-#if PPPOS_USE_CONFIG_FILE
-	/*
-	 * FIXME: This code require verification before production use. Spotted issues:
-	 * - early success return, without setting want_connected flag and signaling cond
-	 * - waiting for state->apn[0] in mainloop which may be never set here
-	 */
-	if (state->config_path == NULL) {
-		return 1;
-	}
-
-	char lcfg[256] = { 0 };
-	int line = 0;
-
-	FILE *fcfg = fopen(state->config_path, "r");
-	char *cfgval;
-	char *eq;
-
-	if (fcfg == NULL)
-		return 1;
-
-	if (state->apn[0]) {
-		fclose(fcfg);
-		return 0;
-	}
-
 	mutexLock(state->lock);
-	while (fgets(lcfg, sizeof(lcfg), fcfg) != NULL) {
-		line++;
-		if (lcfg[0] == '#')
-			continue;
-
-		if ((eq = strchr(lcfg, '=')) == NULL) {
-			log_error("[line %d] invalid format - missing '='", line);
-			continue;
-		}
-
-		lcfg[strcspn(lcfg, "\r\n")] = 0;
-
-		*eq = 0;
-		cfgval = eq + 1;
-
-		if (cfgval[0] == '"' || cfgval[0] == '\'') {
-			cfgval++;
-			cfgval[strlen(cfgval) - 1] = 0;
-		}
-
-		if (!strcasecmp(lcfg, "apn"))
-			strncpy(state->apn, cfgval, sizeof(state->apn) - 1);
-		else
-			log_warn("[line %d] unsupported option: %s (val: %s)", line, lcfg, cfgval);
-	}
-
-	fclose(fcfg);
-#else
-	mutexLock(state->lock);
-#endif
 	state->want_connected = 1;
 	condSignal(state->cond);
 	mutexUnlock(state->lock);
-
 	return 0;
 }
 
@@ -748,14 +663,7 @@ static int pppos_netifDown(pppos_priv_t *state)
 	can (and will) cause recursive firing of the callback */
 
 	mutexLock(state->lock);
-#if PPPOS_USE_CONFIG_FILE
-	if (state->apn[0]) {
-		state->apn[0] = 0;
-		state->conn_state = CONN_STATE_DISCONNECTING;
-	}
-#else
 	state->conn_state = CONN_STATE_DISCONNECTING;
-#endif
 	state->want_connected = 0;
 	mutexUnlock(state->lock);
 
@@ -823,7 +731,6 @@ static void initIter(struct iter *iter, char *arg)
  *
  * Supported options:
  * st=<status_device> Status device, for retrieving media information (additional AT interface)
- * cfg=<config_file>  Path to config file, when PPPOS_USE_CONFIG_FILE enabled
  * up                 Bring the interface up on start
  * nodefault          Disable default route
  * nodns              Disable DNS
@@ -858,11 +765,6 @@ static int pppos_netifInit(struct netif *netif, char *cfg)
 		if (strncmp(arg, "st=", 3) == 0) {
 			state->serialat_fn = arg + 3;
 		}
-#if PPPOS_USE_CONFIG_FILE
-		else if (strncmp(arg, "cfg=", 4) == 0) {
-			state->config_path = arg + 4;
-		}
-#endif
 		else if (strcmp(arg, "up") == 0) {
 			flags |= CFG_FLAG_DEFAULT_UP;
 			log_info("config up: yes");
@@ -880,13 +782,6 @@ static int pppos_netifInit(struct netif *netif, char *cfg)
 			return ERR_ARG;
 		}
 	}
-
-#if PPPOS_USE_CONFIG_FILE
-	if (state->config_path == NULL) {
-		log_error("Config file not provided while PPPOS_USE_CONFIG_FILE enabled");
-		return ERR_ARG;
-	}
-#endif
 
 	mutexCreate(&state->lock);
 	condCreate(&state->cond);
