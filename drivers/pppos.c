@@ -82,8 +82,10 @@ typedef struct
 	const char *serialdev_fn;
 	const char *serialat_fn;
 #if PPPOS_USE_CONFIG_FILE
-	const char *config_path;
-	char apn[64];
+	struct {
+		const char *config_path;
+		char apn[64];
+	} config_file;
 #endif
 	int fd;
 
@@ -591,7 +593,7 @@ static void pppos_mainLoop(void* _state)
 
 #if PPPOS_USE_CONFIG_FILE
 		mutexLock(state->lock);
-		while (!state->apn[0])
+		while (!state->config_file.apn[0])
 			condWait(state->cond, state->lock, 0);
 		mutexUnlock(state->lock);
 #endif
@@ -612,7 +614,7 @@ static void pppos_mainLoop(void* _state)
 #if PPPOS_USE_CONFIG_FILE
 		{ /* Configure APN */
 			char at_set_apn[256];
-			if (snprintf(at_set_apn, sizeof(at_set_apn), "AT+CGDCONT=1,\"IP\",\"%s\"\r\n", state->apn) >= sizeof(at_set_apn)) {
+			if (snprintf(at_set_apn, sizeof(at_set_apn), "AT+CGDCONT=1,\"IP\",\"%s\"\r\n", state->config_file.apn) >= sizeof(at_set_apn)) {
 				log_error("APN name too long");
 				goto fail;
 			}
@@ -682,23 +684,23 @@ static int pppos_netifUp(pppos_priv_t *state)
 	/*
 	 * FIXME: This code require verification before production use. Spotted issues:
 	 * - early success return, without setting want_connected flag and signaling cond
-	 * - waiting for state->apn[0] in mainloop which may be never set here
+	 * - waiting for state->config_file.apn[0] in mainloop which may be never set here
 	 */
-	if (state->config_path == NULL) {
+	if (state->config_file.config_path == NULL) {
 		return 1;
 	}
 
 	char lcfg[256] = { 0 };
 	int line = 0;
 
-	FILE *fcfg = fopen(state->config_path, "r");
+	FILE *fcfg = fopen(state->config_file.config_path, "r");
 	char *cfgval;
 	char *eq;
 
 	if (fcfg == NULL)
 		return 1;
 
-	if (state->apn[0]) {
+	if (state->config_file.apn[0]) {
 		fclose(fcfg);
 		return 0;
 	}
@@ -725,7 +727,7 @@ static int pppos_netifUp(pppos_priv_t *state)
 		}
 
 		if (!strcasecmp(lcfg, "apn"))
-			strncpy(state->apn, cfgval, sizeof(state->apn) - 1);
+			strncpy(state->config_file.apn, cfgval, sizeof(state->config_file.apn) - 1);
 		else
 			log_warn("[line %d] unsupported option: %s (val: %s)", line, lcfg, cfgval);
 	}
@@ -749,8 +751,8 @@ static int pppos_netifDown(pppos_priv_t *state)
 
 	mutexLock(state->lock);
 #if PPPOS_USE_CONFIG_FILE
-	if (state->apn[0]) {
-		state->apn[0] = 0;
+	if (state->config_file.apn[0]) {
+		state->config_file.apn[0] = 0;
 		state->conn_state = CONN_STATE_DISCONNECTING;
 	}
 #else
@@ -860,7 +862,7 @@ static int pppos_netifInit(struct netif *netif, char *cfg)
 		}
 #if PPPOS_USE_CONFIG_FILE
 		else if (strncmp(arg, "cfg=", 4) == 0) {
-			state->config_path = arg + 4;
+			state->config_file.config_path = arg + 4;
 		}
 #endif
 		else if (strcmp(arg, "up") == 0) {
@@ -882,7 +884,7 @@ static int pppos_netifInit(struct netif *netif, char *cfg)
 	}
 
 #if PPPOS_USE_CONFIG_FILE
-	if (state->config_path == NULL) {
+	if (state->config_file.config_path == NULL) {
 		log_error("Config file not provided while PPPOS_USE_CONFIG_FILE enabled");
 		return ERR_ARG;
 	}
