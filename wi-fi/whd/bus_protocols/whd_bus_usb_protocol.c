@@ -503,6 +503,9 @@ static whd_bool_t whd_bus_usb_wake_interrupt_present(whd_driver_t whd_driver)
  **************************************************************************************************/
 static uint32_t whd_bus_usb_packet_available_to_read(whd_driver_t whd_driver)
 {
+    if (whd_driver->bus_priv->fail) {
+        return WHD_BUS_FAIL;
+    }
     return whd_bus_rx_queue_size(whd_driver);
 }
 
@@ -512,6 +515,10 @@ static uint32_t whd_bus_usb_packet_available_to_read(whd_driver_t whd_driver)
  **************************************************************************************************/
 whd_result_t whd_bus_usb_send_buffer(whd_driver_t whd_driver, whd_buffer_t buffer)
 {
+    if (whd_driver->bus_priv->fail) {
+        return WHD_BUS_FAIL;
+    }
+
     whd_result_t status = WHD_SUCCESS;
 
     uint8_t* data =
@@ -712,6 +719,10 @@ static whd_result_t whd_bus_usb_wait_for_wlan_event(whd_driver_t whd_driver, cy_
 {
     whd_result_t result;
 
+    if (whd_driver->bus_priv->fail) {
+        return WHD_BUS_FAIL;
+    }
+
     whd_usb_bus_enable_rx(whd_driver);
 
     result = cy_rtos_get_semaphore(transceive_semaphore, CY_RTOS_NEVER_TIMEOUT, WHD_FALSE);
@@ -905,6 +916,7 @@ static void whd_bus_usb_on_device_removed(cyhal_usb_devinfo_t *info)
 
     if (info->vid == CY_USB_VENDOR_ID_CYPRESS && (info->pid == BRCM_USB_BCMFW_DEVICE_ID || info->pid == CY_USB_4373_DEVICE_ID)) {
         cyhal_usb_bulk_receive_abort(whd_driver->bus_priv->usb_obj);
+        whd_driver->bus_priv->fail = true;
         whd_thread_notify(whd_driver);
     }
 }
