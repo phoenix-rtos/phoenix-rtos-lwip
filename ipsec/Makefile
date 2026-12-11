@@ -10,4 +10,6 @@ IPSEC_SRCS := aes.c ah.c des.c esp.c ipsec.c ipsecdev.c key_sockets.c mbuff.c md
 
 NAME := lwip-ipsec
 LOCAL_SRCS := $(IPSEC_SRCS)
+# FIXME: sha256.c (libtomcrypt) duplicates libsha256 from phoenix-rtos-corelibs
+LOCAL_SBOM := sbom.json
 include $(static-lib.mk)

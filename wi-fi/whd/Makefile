@@ -18,4 +18,8 @@ LOCAL_SRCS := whd_ap.c whd_buffer_api.c whd_cdc_bdc.c whd_chip.c whd_chip_consta
 
 LOCAL_CFLAGS += -DCYHAL_API_VERSION=1
 
+# all code is vendored, licensed as described in LOCAL_SBOM
+LICENSE := NONE
+# no CPE covers WHD, track Infineon PSIRT advisories by hand
+LOCAL_SBOM := sbom.json
 include $(static-lib.mk)
