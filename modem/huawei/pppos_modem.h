@@ -32,7 +32,6 @@ static const char *ppposModem_atInitCmds[] = {
 	"ATZ\r\n",                                                 /* reset modem */
 	"AT+CFUN=1\r\n",                                           /* full functionality */
 	"AT^SYSCFGEX=\"030201\",3FFFFFFF,0,1,800C5,,\r\n",         /* config params: prefer LTE, All bands, roam disabled, Data only */
-	"AT+CGDCONT=1,\"IP\",\"" PPPOS_MODEM_DEFAULT_APN "\"\r\n", /* set APN to "internet" */
 	NULL,
 };
 

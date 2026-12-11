@@ -15,6 +15,7 @@
 #include "lwip/inet.h"
 #include "lwip/dns.h"
 #include "lwip/stats.h"
+#include "lwip/netif.h"
 
 #include "netif.h"
 #include "netif-driver.h"
@@ -56,11 +57,13 @@
 #define LWIP_STATS_DEV_BUFFER_SIZE 4096
 #endif
 
+
 #define DEV_ROUTE_ID       0
 #define DEV_IFSTATUS_ID    1
 #define DEV_PF_ID          2
 #define DEV_LINKMONITOR_ID 3
 #define DEV_STATS_ID       4
+#define DEV_PPPCFG_ID      5
 
 #define SNPRINTF_APPEND(fmt, ...) \
 	do { \
@@ -113,6 +116,11 @@ static struct {
 		size_t len;
 		char buf[LWIP_STATS_DEV_BUFFER_SIZE];
 	} stats;
+#endif
+#if PPPOS_USE_CONFIG_DEV
+	struct {
+		int busy;
+	} pppcfg;
 #endif
 } devs_common;
 #endif /* (LWIP_ROUTE_DEV || LWIP_IFSTATUS_DEV || LWIP_EXT_PF || LWIP_LINKMONITOR_DEV || LWIP_STATS) */
@@ -577,6 +585,59 @@ static int pf_write(const void *data, size_t size)
 #endif /* LWIP_EXT_PF */
 
 
+#if PPPOS_USE_CONFIG_DEV
+static int pppcfg_open(int flags)
+{
+	if ((flags & O_ACCMODE) != O_WRONLY) {
+		return -EACCES;
+	}
+
+	if (devs_common.pppcfg.busy) {
+		return -EBUSY;
+	}
+
+	devs_common.pppcfg.busy = 1;
+
+	return 0;
+}
+
+
+static int pppcfg_close(void)
+{
+	if (!devs_common.pppcfg.busy) {
+		return -EBADF;
+	}
+
+	devs_common.pppcfg.busy = 0;
+	return 0;
+}
+
+
+static int pppcfg_write(const void *data, size_t size)
+{
+	struct netif *netif = NULL;
+	NETIF_FOREACH(netif)
+	{
+		const netif_driver_t *drv = netif_driver(netif);
+		if (netif->name[0] == 'p' && netif->name[1] == 'p' &&
+				drv != NULL && strcmp(drv->name, "pppos") == 0) {
+			break;
+		}
+	}
+
+	if (netif == NULL) {
+		return -ENOENT;
+	}
+
+	if (pppos_setconfig(netif, (const char *)data, size) < 0) {
+		return -EINVAL;
+	}
+
+	return size;
+}
+#endif /* PPPOS_USE_CONFIG_DEV */
+
+
 int devs_init(unsigned int port)
 {
 #if LWIP_ROUTE_DEV
@@ -593,6 +654,9 @@ int devs_init(unsigned int port)
 #endif
 #if LWIP_STATS
 	oid_t stats_oid = { port, DEV_STATS_ID };
+#endif
+#if PPPOS_USE_CONFIG_DEV
+	oid_t pppcfg_oid = { port, DEV_PPPCFG_ID };
 #endif
 
 #if LWIP_ROUTE_DEV
@@ -634,6 +698,13 @@ int devs_init(unsigned int port)
 	}
 #endif
 
+#if PPPOS_USE_CONFIG_DEV
+	if (create_dev(&pppcfg_oid, "/dev/pppcfg") < 0) {
+		printf("phoenix-rtos-lwip: can't create /dev/pppcfg\n");
+		return -1;
+	}
+#endif
+
 	return 0;
 }
 
@@ -661,6 +732,10 @@ int dev_open(id_t id, int flags)
 		case DEV_STATS_ID:
 			return stats_open(flags);
 #endif
+#if PPPOS_USE_CONFIG_DEV
+		case DEV_PPPCFG_ID:
+			return pppcfg_open(flags);
+#endif
 	}
 	return -ENOENT;
 }
@@ -687,6 +762,10 @@ int dev_close(id_t id)
 #if LWIP_STATS
 		case DEV_STATS_ID:
 			return stats_close();
+#endif
+#if PPPOS_USE_CONFIG_DEV
+		case DEV_PPPCFG_ID:
+			return pppcfg_close();
 #endif
 	}
 	return -ENOENT;
@@ -716,6 +795,10 @@ int dev_read(id_t id, void *data, size_t size, size_t offset)
 		case DEV_STATS_ID:
 			return stats_read(data, size, offset);
 #endif
+#if PPPOS_USE_CONFIG_DEV
+		case DEV_PPPCFG_ID:
+			return -EACCES;
+#endif
 	}
 	return -ENOENT;
 }
@@ -739,6 +822,10 @@ int dev_write(id_t id, const void *data, size_t size, size_t offset)
 #if LWIP_LINKMONITOR_DEV
 		case DEV_LINKMONITOR_ID:
 			return -EACCES;
+#endif
+#if PPPOS_USE_CONFIG_DEV
+		case DEV_PPPCFG_ID:
+			return pppcfg_write(data, size);
 #endif
 	}
 	return -ENOENT;

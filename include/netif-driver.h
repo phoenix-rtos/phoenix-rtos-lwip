@@ -15,6 +15,13 @@
 #include "lwip/netif.h"
 #include <stdint.h>
 
+#include "lwipopts.h"
+
+
+#ifndef PPPOS_USE_CONFIG_DEV
+#define PPPOS_USE_CONFIG_DEV 0
+#endif
+
 
 enum {
 	/* MDIO bus address masks */
@@ -61,6 +68,10 @@ uint16_t mdio_read(unsigned bus, unsigned addr, uint16_t reg);
 void mdio_write(unsigned bus, unsigned addr, uint16_t reg, uint16_t val);
 int mdio_lock_bus(unsigned bus);
 void mdio_unlock_bus(unsigned bus);
+
+#if PPPOS_USE_CONFIG_DEV
+int pppos_setconfig(struct netif *netif, const char *data, size_t size);
+#endif
 
 
 #endif /* PHOENIX_NETIF_DRIVER_H_ */
