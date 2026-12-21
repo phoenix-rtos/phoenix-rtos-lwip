@@ -15,178 +15,221 @@
 #if (CYBSP_WIFI_INTERFACE_TYPE == CYBSP_USB_INTERFACE)
 
 #include <errno.h>
-#include <fcntl.h>
-#include <poll.h>
 #include <stdbool.h>
 #include <string.h>
-#include <sys/msg.h>
+#include <sys/minmax.h>
 #include <unistd.h>
 
-#include "usbwlan.h"
+#include <usbprocdriver.h>
+#include <usbdriver.h>
+#include <usbhost.h>
+#include <usb.h>
 
 #include "cy_log.h"
 #include "cyabs_rtos.h"
 #include "cyhal_usb.h"
 
+#include <board_config.h>
 
-typedef struct {
-	int fd;
-	oid_t oid;
-} usb_priv_t;
+#ifndef CYHAL_USB_DRIVER_THREAD_PRIO
+#define CYHAL_USB_DRIVER_THREAD_PRIO 4
+#endif
+
+#define CYHAL_USB_DRIVER_THREADS 1
+#define CYHAL_USB_MAX_BULK_SIZE  2048
 
 
-cy_rslt_t cyhal_usb_init(cyhal_usb_t *obj, const char *path)
+static struct {
+	struct {
+		cyhal_usb_transfer_completion_cb_t onCompletion;
+		cyhal_usb_device_state_cb_t onInsertion;
+		cyhal_usb_device_state_cb_t onDeletion;
+	} cb;
+
+	handle_t mutex;
+
+	struct {
+		int id, dev, bus, interface;
+		cyhal_usb_devinfo_t info;
+	} dev;
+
+	int pipeCtrl, pipeIntIn, pipeBulkIn, pipeBulkOut;
+	int urb;
+
+	atomic_bool rxPending;
+} cyusb_common;
+
+
+static int cyhal_usb_handleInsertion(usb_driver_t *drv, usb_devinfo_t *ins, usb_event_insertion_t *event_out)
 {
-	if (obj == NULL) {
-		return CY_RTOS_BAD_PARAM;
+	int err = 0;
+
+	mutexLock(cyusb_common.mutex);
+
+	if (cyusb_common.dev.id != 0) { /* one device already inserted */
+		mutexUnlock(cyusb_common.mutex);
+		assert(cyusb_common.dev.id != ins->locationID); /* sanity check: new device can't have the same locationID as the already inserted one */
+		cy_log_msg(CYLF_USB, CY_LOG_WARNING, "one device already running (id=%d) and this driver cannot handle multiple devices - dropping new device id=%d.\n", cyusb_common.dev.id, ins->locationID);
+		return 0;
 	}
 
-	usb_priv_t *priv;
-	oid_t oid;
-
-	obj->usb_priv = NULL;
-
-	if (lookup(path, NULL, &oid) < 0) {
-		return CYHAL_USB_RSLT_ERR_DEVICE_NOT_FOUND;
-	}
-
-	priv = calloc(1, sizeof(*priv));
-	if (priv == NULL) {
-		cy_log_msg(CYLF_USB, CY_LOG_ERR, "no memory for usb_priv\n");
-		return CY_RTOS_NO_MEMORY;
-	}
-
-	priv->oid = oid;
-	priv->fd = open(path, O_RDWR);
-	if (priv->fd < 0) {
-		cy_log_msg(CYLF_USB, CY_LOG_ERR, "couldn't open %s: %s (%d)\n", path, strerror(errno), errno);
-		free(priv);
-		return CYHAL_USB_RSLT_ERR_DEVICE_OP(errno);
-	}
-
-	obj->usb_priv = priv;
-
-	return CY_RSLT_SUCCESS;
-}
-
-
-bool cyhal_usb_check_state(const char *path)
-{
-	__attribute__((unused)) oid_t oid;
-	return lookup(path, NULL, &oid) >= 0;
-}
-
-
-cy_rslt_t cyhal_usb_wait_state(const char *path, bool state, cy_time_t timeout)
-{
-	bool check;
-	cy_time_t now, when = 0;
-	cy_rslt_t result;
-
-	if (timeout != CY_RTOS_NEVER_TIMEOUT) {
-		result = cy_rtos_get_time(&now);
-		if (result != CY_RSLT_SUCCESS) {
-			return result;
-		}
-		when = now + timeout;
-	}
+	cyusb_common.urb = -1;
 
 	do {
-		check = cyhal_usb_check_state(path);
-		result = cy_rtos_get_time(&now);
-
-		if (timeout != CY_RTOS_NEVER_TIMEOUT) {
-			if (result != CY_RSLT_SUCCESS) {
-				return result;
-			}
-			if (now > when) {
-				return CY_RTOS_TIMEOUT;
-			}
+		cyusb_common.pipeCtrl = usb_open(drv, ins, usb_transfer_control, 0);
+		if (cyusb_common.pipeCtrl < 0) {
+			cy_log_msg(CYLF_USB, CY_LOG_ERR, "failed to open ctrl pipe\n");
+			err = -EIO;
+			break;
 		}
 
-		usleep(10 * 1000);
-	} while (check != state);
-
-	return CY_RSLT_SUCCESS;
-}
-
-
-static ssize_t cyhal_usb_devctl(const usb_priv_t *priv, void *buffer, size_t buflen, const usbwlan_i_t *imsg)
-{
-	bool is_tx = false;
-	msg_t msg = {
-		.type = mtDevCtl,
-		.oid = priv->oid,
-	};
-
-	switch (imsg->type) {
-		case usbwlan_ctrlOut:
-		case usbwlan_regWrite:
-			is_tx = true;
-			msg.i.data = buffer;
-			msg.i.size = buflen;
+		err = usb_setConfiguration(drv, cyusb_common.pipeCtrl, 1);
+		if (err < 0) {
+			cy_log_msg(CYLF_USB, CY_LOG_ERR, "failed to set configuration\n");
+			err = -EIO;
 			break;
+		}
 
-		case usbwlan_ctrlIn:
-		case usbwlan_regRead:
-		case usbwlan_dl:
-			is_tx = false;
-			msg.o.data = buffer;
-			msg.o.size = buflen;
+		cyusb_common.pipeIntIn = usb_open(drv, ins, usb_transfer_interrupt, usb_dir_in);
+		if (cyusb_common.pipeIntIn < 0) {
+			cy_log_msg(CYLF_USB, CY_LOG_ERR, "failed to open interrupt IN pipe\n");
+			err = -EIO;
 			break;
+		}
 
-		case usbwlan_abort:
-			is_tx = false;
+		cyusb_common.pipeBulkIn = usb_open(drv, ins, usb_transfer_bulk, usb_dir_in);
+		if (cyusb_common.pipeBulkIn < 0) {
+			cy_log_msg(CYLF_USB, CY_LOG_ERR, "failed to open bulk IN pipe\n");
+			err = -EIO;
 			break;
+		}
 
-		default:
-			return -EOPNOTSUPP;
-	}
+		cyusb_common.pipeBulkOut = usb_open(drv, ins, usb_transfer_bulk, usb_dir_out);
+		if (cyusb_common.pipeBulkOut < 0) {
+			cy_log_msg(CYLF_USB, CY_LOG_ERR, "failed to open bulk OUT pipe\n");
+			err = -EIO;
+			break;
+		}
 
-	memcpy(msg.i.raw, imsg, sizeof(*imsg));
+		cyusb_common.urb = usb_urbAlloc(drv, cyusb_common.pipeBulkIn, NULL, usb_dir_in, CYHAL_USB_MAX_BULK_SIZE, usb_transfer_bulk);
+		if (cyusb_common.urb < 0) {
+			cy_log_msg(CYLF_USB, CY_LOG_ERR, "failed to allocate URB\n");
+			err = -ENOMEM;
+			break;
+		}
 
-	int err = msgSend(priv->oid.port, &msg);
+		cyusb_common.dev.id = ins->locationID;
+		cyusb_common.dev.dev = ins->dev;
+		cyusb_common.dev.bus = ins->bus;
+		cyusb_common.dev.interface = ins->interface;
+		cyusb_common.dev.info = (cyhal_usb_devinfo_t) {
+			.vid = ins->descriptor.idVendor,
+			.pid = ins->descriptor.idProduct,
+		};
+	} while (0);
+
+	mutexUnlock(cyusb_common.mutex);
+
 	if (err < 0) {
 		return err;
 	}
-	else {
-		if (msg.o.err < 0) {
-			return msg.o.err;
-		}
-		else {
-			err = msg.o.err;
-		}
+
+	/* don't create filesystem devices by ourselves (at least for now) */
+	event_out->deviceCreated = false;
+
+	if (cyusb_common.cb.onInsertion != NULL) {
+		cyusb_common.cb.onInsertion(&cyusb_common.dev.info);
 	}
 
-	if (is_tx && err != buflen) {
-		return -EINVAL;
+	return 0;
+}
+
+
+static int cyhal_usb_handleDeletion(usb_driver_t *drv, usb_deletion_t *del)
+{
+	if (cyusb_common.dev.dev == del->dev && cyusb_common.dev.bus == del->bus && cyusb_common.dev.interface == del->interface) {
+		if (cyusb_common.cb.onDeletion != NULL) {
+			cyusb_common.cb.onDeletion(&cyusb_common.dev.info);
+		}
+
+		mutexLock(cyusb_common.mutex);
+		usb_urbFree(drv, cyusb_common.pipeBulkIn, cyusb_common.urb);
+		memset(&cyusb_common.dev, 0, sizeof(cyusb_common.dev));
+		mutexUnlock(cyusb_common.mutex);
 	}
 
+	return 0;
+}
+
+
+static int cyhal_usb_handleCompletion(usb_driver_t *drv, usb_completion_t *completion, const char *data, size_t len)
+{
+	if (completion->pipeid != cyusb_common.pipeBulkIn) {
+		return -1;
+	}
+
+	if (completion->err != 0) {
+		cy_log_msg(CYLF_USB, CY_LOG_ERR, "USB transfer completed with error: %s (%d)\n", strerror(abs(completion->err)), completion->err);
+		return -1;
+	}
+
+	bool pending = true;
+	if (!atomic_compare_exchange_strong_explicit(&cyusb_common.rxPending, &pending, false, memory_order_relaxed, memory_order_relaxed)) {
+		return -1;
+	}
+
+	if (cyusb_common.cb.onCompletion != NULL) {
+		cyusb_common.cb.onCompletion(data, len);
+	}
+
+	return 0;
+}
+
+
+static int cyhal_usb_drvInit(usb_driver_t *drv, void *arg)
+{
+	int err = mutexCreate(&cyusb_common.mutex);
+	if (err < 0) {
+		cy_log_msg(CYLF_USB, CY_LOG_ERR, "could not create USB lock\n");
+	}
 	return err;
 }
 
 
-cy_rslt_t cyhal_usb_free(cyhal_usb_t *obj)
+static int cyhal_usb_drvDestroy(usb_driver_t *drv)
 {
-	if (obj == NULL || obj->usb_priv == NULL) {
-		return CY_RTOS_BAD_PARAM;
-	}
-
-	usb_priv_t *priv = obj->usb_priv;
-
-	if (priv->fd != -1) {
-		usbwlan_i_t abortmsg = { .type = usbwlan_abort };
-		cyhal_usb_devctl(priv, NULL, 0, &abortmsg);
-		close(priv->fd);
-		priv->fd = -1;
-	}
-	memset(&priv->oid, 0, sizeof(priv->oid));
-
-	free(priv);
-	obj->usb_priv = NULL;
-
-	return CY_RSLT_SUCCESS;
+	resourceDestroy(cyusb_common.mutex);
+	return EOK;
 }
+
+
+static const usb_device_id_t cyusb_filters[] = {
+	/*
+	 * Sterling LWB5+ USB Dongle
+	 * Enumerates as Remote Download for the host to download firmware onto it.
+	 * After downloading the firmware, it enumerates as the 802.11 device.
+	 */
+	/* Remote Download Wireless Adapter */
+	{ 0x04b4, 0xbd29, USBDRV_ANY, USBDRV_ANY, USBDRV_ANY },
+	/* Cypress USB 802.11 Wireless Adapter */
+	{ 0x04b4, 0x0bdc, USBDRV_ANY, USBDRV_ANY, USBDRV_ANY },
+};
+
+
+static usb_driver_t cyusb_driver = {
+	.name = "cywusb",
+	.handlers = {
+		.insertion = cyhal_usb_handleInsertion,
+		.deletion = cyhal_usb_handleDeletion,
+		.completion = cyhal_usb_handleCompletion,
+	},
+	.ops = {
+		.init = cyhal_usb_drvInit,
+		.destroy = cyhal_usb_drvDestroy,
+	},
+	.filters = cyusb_filters,
+	.nfilters = sizeof(cyusb_filters) / sizeof(cyusb_filters[0]),
+};
 
 
 static inline cy_rslt_t cyhal_usb_convert_result(ssize_t result, int err)
@@ -195,21 +238,89 @@ static inline cy_rslt_t cyhal_usb_convert_result(ssize_t result, int err)
 }
 
 
-cy_rslt_t cyhal_usb_dl_cmd(const cyhal_usb_t *obj, uint8_t cmd, void *buffer, size_t buflen)
+cy_rslt_t cyhal_usb_init(cyhal_usb_t *obj)
+{
+	if (obj == NULL) {
+		return CY_RTOS_BAD_PARAM;
+	}
+
+	if (obj->usb_priv != NULL) {
+		cy_log_msg(CYLF_USB, CY_LOG_ERR, "usb is already initialized\n");
+		return CY_RTOS_GENERAL_ERROR;
+	}
+
+	atomic_init(&cyusb_common.rxPending, false);
+
+	if (cyusb_common.mutex != 0) {
+		/* driver already started */
+		obj->usb_priv = &cyusb_common;
+		return CY_RSLT_SUCCESS;
+	}
+
+	int err = usb_driverThreadpoolSpawn(&cyusb_driver, CYHAL_USB_DRIVER_THREAD_PRIO, CYHAL_USB_DRIVER_THREADS, NULL, 0);
+	if (err < 0) {
+		cy_log_msg(CYLF_USB, CY_LOG_ERR, "failed to initialize USB driver\n");
+		return cyhal_usb_convert_result(err, err);
+	}
+
+	obj->usb_priv = &cyusb_common;
+
+	return CY_RSLT_SUCCESS;
+}
+
+
+cy_rslt_t cyhal_usb_deinit(cyhal_usb_t *obj)
 {
 	if (obj == NULL || obj->usb_priv == NULL) {
 		return CY_RTOS_BAD_PARAM;
 	}
-	const usb_priv_t *priv = obj->usb_priv;
-	const usbwlan_i_t imsg = {
-		.type = usbwlan_dl,
-		.dl = {
-			.cmd = cmd,
-			.wIndex = (cmd == CYHAL_USB_DL_CMD_GO) ? 1 : 0,
-		}
+
+	memset(&cyusb_common.cb, 0, sizeof(cyusb_common.cb));
+
+	obj->usb_priv = NULL;
+
+	return CY_RSLT_SUCCESS;
+}
+
+
+void cyhal_usb_set_device_insertion_cb(const cyhal_usb_t *obj, cyhal_usb_device_state_cb_t cb)
+{
+	cyusb_common.cb.onInsertion = cb;
+
+	/* call the callback immediately if the device is already inserted */
+	if (cyusb_common.dev.id != 0 && cb != NULL) {
+		cb(&cyusb_common.dev.info);
+	}
+}
+
+
+void cyhal_usb_set_device_deletion_cb(const cyhal_usb_t *obj, cyhal_usb_device_state_cb_t cb)
+{
+	cyusb_common.cb.onDeletion = cb;
+}
+
+
+void cyhal_usb_set_transfer_completion_cb(const cyhal_usb_t *obj, cyhal_usb_transfer_completion_cb_t cb)
+{
+	cyusb_common.cb.onCompletion = cb;
+}
+
+
+cy_rslt_t cyhal_usb_dl_cmd(const cyhal_usb_t *obj, uint8_t cmd, uint16_t wIndex, void *buffer, size_t buflen)
+{
+	if (obj == NULL || obj->usb_priv == NULL) {
+		return CY_RTOS_BAD_PARAM;
+	}
+
+	usb_setup_packet_t setup = {
+		.bmRequestType = REQUEST_DIR_DEV2HOST | REQUEST_TYPE_VENDOR | REQUEST_RECIPIENT_INTERFACE,
+		.bRequest = cmd,
+		.wValue = 0,
+		.wIndex = wIndex,
+		.wLength = buflen,
 	};
-	ssize_t result = cyhal_usb_devctl(priv, buffer, buflen, &imsg);
-	return cyhal_usb_convert_result(result, abs(result));
+	int err = usb_transferControl(&cyusb_driver, cyusb_common.pipeCtrl, &setup, buffer, buflen, usb_dir_in);
+	return cyhal_usb_convert_result(err, err);
 }
 
 
@@ -219,56 +330,12 @@ cy_rslt_t cyhal_usb_bulk_send(const cyhal_usb_t *obj, void *buffer, size_t *bufl
 		return CY_RTOS_BAD_PARAM;
 	}
 
-	const usb_priv_t *priv = obj->usb_priv;
-	ssize_t status;
-	ssize_t remaining = *buflen;
-	uint8_t *ptr = buffer;
-
-	while (remaining > 0) {
-		status = write(priv->fd, ptr, remaining);
-		if (status < 0) {
-			if ((errno == EAGAIN) || (errno == EINTR)) {
-				usleep(10);
-				continue;
-			}
-			else {
-				return CYHAL_USB_RSLT_ERR_DEVICE_OP(errno);
-			}
-		}
-		remaining -= status;
-		ptr += status;
+	int err = usb_transferBulk(&cyusb_driver, cyusb_common.pipeBulkOut, buffer, *buflen, usb_dir_out);
+	if (err < 0) {
+		return CYHAL_USB_RSLT_ERR_DEVICE_OP(abs(err));
 	}
 
-	*buflen = (size_t)(ptr - (uint8_t *)buffer);
-	return CY_RSLT_SUCCESS;
-}
-
-
-cy_rslt_t cyhal_usb_bulk_receive(const cyhal_usb_t *obj, void *buffer, size_t *buflen)
-{
-	if (obj == NULL || obj->usb_priv == NULL) {
-		return CY_RTOS_BAD_PARAM;
-	}
-
-	const usb_priv_t *priv = obj->usb_priv;
-	ssize_t status;
-
-	for (;;) {
-		status = read(priv->fd, buffer, *buflen);
-		if (status < 0 && (errno == EAGAIN || errno == EINTR)) {
-			usleep(10);
-			continue;
-		}
-		else {
-			break;
-		}
-	}
-
-	if (status < 0) {
-		return CYHAL_USB_RSLT_ERR_DEVICE_OP(errno);
-	}
-
-	*buflen = status;
+	*buflen = (size_t)err;
 	return CY_RSLT_SUCCESS;
 }
 
@@ -279,25 +346,18 @@ cy_rslt_t cyhal_usb_ctrl_send(const cyhal_usb_t *obj, void *buffer, size_t *bufl
 		return CY_RTOS_BAD_PARAM;
 	}
 
-	const usb_priv_t *priv = obj->usb_priv;
-	const usbwlan_i_t umsg = { .type = usbwlan_ctrlOut };
-	ssize_t status;
-	cy_rslt_t result;
+	usb_setup_packet_t setup = {
+		.bmRequestType = REQUEST_DIR_HOST2DEV | REQUEST_TYPE_CLASS | REQUEST_RECIPIENT_INTERFACE,
+		.bRequest = 0,
+		.wValue = 0,
+		.wIndex = 0,
+		.wLength = *buflen,
+	};
 
-	for (;;) {
-		status = cyhal_usb_devctl(priv, buffer, *buflen, &umsg);
-		if (status < 0 && (status == -EAGAIN || status == -EINTR)) {
-			usleep(10);
-			continue;
-		}
-		else {
-			break;
-		}
-	}
-
-	result = cyhal_usb_convert_result(status, status);
+	int err = usb_transferControl(&cyusb_driver, cyusb_common.pipeCtrl, &setup, buffer, *buflen, usb_dir_out);
+	cy_rslt_t result = cyhal_usb_convert_result(err, err);
 	if (result == CY_RSLT_SUCCESS) {
-		*buflen = status;
+		*buflen = err;
 	}
 
 	return result;
@@ -310,28 +370,53 @@ cy_rslt_t cyhal_usb_ctrl_receive(const cyhal_usb_t *obj, void *buffer, size_t *b
 		return CY_RTOS_BAD_PARAM;
 	}
 
-	const usb_priv_t *priv = obj->usb_priv;
-	const usbwlan_i_t umsg = { .type = usbwlan_ctrlIn };
-	ssize_t status;
-	cy_rslt_t result;
+	usb_setup_packet_t setup = {
+		.bmRequestType = REQUEST_DIR_DEV2HOST | REQUEST_TYPE_CLASS | REQUEST_RECIPIENT_INTERFACE,
+		.bRequest = 1,
+		.wValue = 0,
+		.wIndex = 0,
+		.wLength = *buflen,
+	};
 
-	for (;;) {
-		status = cyhal_usb_devctl(priv, buffer, *buflen, &umsg);
-		if (status < 0 && (status == -EAGAIN || status == -EINTR)) {
-			usleep(10);
-			continue;
-		}
-		else {
-			break;
-		}
-	}
-
-	result = cyhal_usb_convert_result(status, status);
+	int err = usb_transferControl(&cyusb_driver, cyusb_common.pipeCtrl, &setup, buffer, *buflen, usb_dir_in);
+	cy_rslt_t result = cyhal_usb_convert_result(err, err);
 	if (result == CY_RSLT_SUCCESS) {
-		*buflen = status;
+		*buflen = err;
 	}
 
 	return result;
+}
+
+
+cy_rslt_t cyhal_usb_bulk_receive_schedule(const cyhal_usb_t *obj)
+{
+	if (obj == NULL || obj->usb_priv == NULL) {
+		return CY_RTOS_BAD_PARAM;
+	}
+
+	bool pending = false;
+	if (!atomic_compare_exchange_strong_explicit(&cyusb_common.rxPending, &pending, true, memory_order_relaxed, memory_order_relaxed)) {
+		return CYHAL_USB_RSLT_ERR_DEVICE_OP(EALREADY);
+	}
+
+	int err = usb_transferAsync(&cyusb_driver, cyusb_common.pipeBulkIn, cyusb_common.urb, CYHAL_USB_MAX_BULK_SIZE, NULL);
+	return CYHAL_USB_RSLT_ERR_DEVICE_OP(abs(err));
+}
+
+
+cy_rslt_t cyhal_usb_bulk_receive_abort(const cyhal_usb_t *obj)
+{
+	if (obj == NULL || obj->usb_priv == NULL) {
+		return CY_RTOS_BAD_PARAM;
+	}
+
+	bool pending = true;
+	if (!atomic_compare_exchange_strong_explicit(&cyusb_common.rxPending, &pending, false, memory_order_relaxed, memory_order_relaxed)) {
+		return CYHAL_USB_RSLT_ERR_DEVICE_OP(EALREADY);
+	}
+
+	int err = usb_urbCancel(&cyusb_driver, cyusb_common.pipeBulkIn, cyusb_common.urb);
+	return CYHAL_USB_RSLT_ERR_DEVICE_OP(abs(err));
 }
 
 
