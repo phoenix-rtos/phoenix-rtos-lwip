@@ -102,10 +102,19 @@ static int _tuntap_write(tuntap_priv_t *state, const void *data, size_t size)
 
 	TUN_TRACE("%c%c%d write size %llu\n", state->netif->name[0], state->netif->name[1], state->netif->num, size);
 
-	if ((p = pbuf_alloc(PBUF_LINK, size, PBUF_RAM)) == NULL)
-		return -ENOMEM;
+	if (state->type == DEV_TAP) {
+		/* ethernet_input() expects ETH_PAD_SIZE bytes before the Ethernet header */
+		if ((p = pbuf_alloc(PBUF_RAW, size + ETH_PAD_SIZE, PBUF_RAM)) == NULL)
+			return -ENOMEM;
 
-	pbuf_take(p, data, size);
+		pbuf_take_at(p, data, size, ETH_PAD_SIZE);
+	}
+	else {
+		if ((p = pbuf_alloc(PBUF_LINK, size, PBUF_RAM)) == NULL)
+			return -ENOMEM;
+
+		pbuf_take(p, data, size);
+	}
 
 #if LWIP_NETPACKET
 	if (state->type == DEV_TUN) {
@@ -122,6 +131,8 @@ static int _tuntap_read(tuntap_priv_t *state, void *data, size_t size)
 {
 	struct pbuf *p;
 	int copied;
+	/* Frames of a tap netif start with ETH_PAD_SIZE padding bytes: not part of the frame */
+	u16_t pad = (state->type == DEV_TAP) ? ETH_PAD_SIZE : 0;
 
 	TUN_TRACE("%c%c%d read size %llu\n", state->netif->name[0], state->netif->name[1], state->netif->num, size);
 	/* TODO: don't block the thread */
@@ -130,16 +141,16 @@ static int _tuntap_read(tuntap_priv_t *state, void *data, size_t size)
 
 	p = fifo_pop_back(state->queue);
 
-	if (p->tot_len > size) {
+	if ((size_t)(p->tot_len - pad) > size) {
 		fifo_push(state->queue, p);
 		return -ERANGE;
 	}
 
 	TUN_TRACE("read popped pbuf tot_len %d\n", (int)p->tot_len);
 
-	copied = pbuf_copy_partial(p, data, size, state->offset);
+	copied = pbuf_copy_partial(p, data, size, state->offset + pad);
 	state->offset += copied;
-	if (state->offset < p->tot_len) {
+	if (state->offset < p->tot_len - pad) {
 		fifo_push(state->queue, p);
 	}
 	else {
@@ -282,10 +293,13 @@ static int tun_init(struct netif *netif, char *cfg)
 }
 
 
-/* ARGS: none (cfg is ignored) */
+/* ARGS: [MAC address as xx:xx:xx:xx:xx:xx, default 02:00:00:00:00:<num + 1>] */
 static int tap_init(struct netif *netif, char *cfg)
 {
 	tuntap_priv_t *state = netif->state;
+	unsigned int mac[ETH_HWADDR_LEN];
+	int i;
+
 	if (state == NULL) {
 		return ERR_MEM;
 	}
@@ -295,6 +309,17 @@ static int tap_init(struct netif *netif, char *cfg)
 	netif->name[1] = 'a';
 	netif->mtu = 1500;
 	netif->hwaddr_len = ETH_HWADDR_LEN;
+	/* Locally administered unicast address unless one is given */
+	if ((cfg != NULL) && (sscanf(cfg, "%2x:%2x:%2x:%2x:%2x:%2x", &mac[0], &mac[1], &mac[2], &mac[3], &mac[4], &mac[5]) == ETH_HWADDR_LEN)) {
+		for (i = 0; i < ETH_HWADDR_LEN; i++) {
+			netif->hwaddr[i] = (u8_t)mac[i];
+		}
+	}
+	else {
+		memset(netif->hwaddr, 0, ETH_HWADDR_LEN);
+		netif->hwaddr[0] = 0x02;
+		netif->hwaddr[5] = (u8_t)(netif->num + 1u);
+	}
 	netif->flags = NETIF_FLAG_UP | NETIF_FLAG_ETHARP | NETIF_FLAG_BROADCAST;
 	netif->linkoutput = tap_output_cb;
 	return _tuntap_init(netif, cfg);
