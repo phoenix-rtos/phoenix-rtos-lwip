@@ -6,6 +6,6 @@
 # Copyright 2026 Phoenix Systems
 #
 
-NET_DRIVERS_SUPPORTED := pppos
+NET_DRIVERS_SUPPORTED := pppos tuntap
 NET_DRIVERS ?= $(NET_DRIVERS_SUPPORTED)
 PPPOS_MODEM := quectel_rm500u
