@@ -954,13 +954,14 @@ static int do_getnameinfo(const struct sockaddr *sa, socklen_t addrlen, char *ho
 	if (sa->sa_family == AF_INET) {
 		struct sockaddr_in *sa_in = (struct sockaddr_in *)sa;
 
-		if (host != NULL) {
+		/* A zero size means "not wanted" (the pointer may still be set by the message) */
+		if ((host != NULL) && (hostsz > 0)) {
 			snprintf(host, hostsz, "%u.%u.%u.%u", (unsigned char)sa->sa_data[2], (unsigned char)sa->sa_data[3],
 				(unsigned char)sa->sa_data[4], (unsigned char)sa->sa_data[5]);
 			host[hostsz - 1] = '\0';
 		}
 
-		if (serv != NULL) {
+		if ((serv != NULL) && (servsz > 0)) {
 			snprintf(serv, servsz, "%u", ntohs(sa_in->sin_port));
 			serv[servsz - 1] = '\0';
 		}
